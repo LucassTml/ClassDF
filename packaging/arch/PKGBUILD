@@ -1,0 +1,34 @@
+# Builds an installable Arch package from the Linux build of ClassDF.
+# Usage: put classdf-<version>-linux-x64.tar.gz in this folder, then run: makepkg -si
+pkgname=classdf
+pkgver=2.1.0
+pkgrel=1
+pkgdesc="Offline PDF studio: write with a pen, edit, comment, OCR, convert, sign and protect"
+arch=('x86_64')
+url="https://github.com/LucassTml/ClassDF"
+license=('AGPL-3.0-or-later')
+depends=('gtk3' 'nss' 'alsa-lib' 'libcups' 'libxss' 'libxtst' 'mesa' 'xdg-utils' 'hicolor-icon-theme' 'ttf-liberation')
+optdepends=('libreoffice-fresh: convert Office files with the closest results'
+            'speech-dispatcher: read aloud'
+            'noto-fonts: wider language coverage when adding text'
+            'libsecret: desktop keyring support')
+conflicts=('folio-pdf')
+replaces=('folio-pdf')
+options=('!strip' '!debug')
+source=("classdf-$pkgver-linux-x64.tar.gz" 'classdf.desktop' 'classdf.sh' 'classdf.xml' 'classdf.png')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+
+package() {
+  install -dm755 "$pkgdir/opt"
+  cp -r "$srcdir/classdf-$pkgver" "$pkgdir/opt/classdf"
+  find "$pkgdir/opt/classdf" -type d -exec chmod 755 {} +
+  find "$pkgdir/opt/classdf" -type f -exec chmod 644 {} +
+  chmod 755 "$pkgdir/opt/classdf/"{classdf,chrome_crashpad_handler,*.so*}
+  chmod 4755 "$pkgdir/opt/classdf/chrome-sandbox"
+  install -Dm755 classdf.sh "$pkgdir/usr/bin/classdf"
+  install -Dm644 classdf.desktop "$pkgdir/usr/share/applications/classdf.desktop"
+  install -Dm644 classdf.xml "$pkgdir/usr/share/mime/packages/classdf.xml"
+  install -Dm644 classdf.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/classdf.png"
+  install -dm755 "$pkgdir/usr/share/licenses/$pkgname"
+  ln -s /opt/classdf/LICENSES.chromium.html "$pkgdir/usr/share/licenses/$pkgname/"
+}

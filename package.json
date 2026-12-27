@@ -1,0 +1,106 @@
+{
+  "name": "classdf",
+  "productName": "ClassDF",
+  "version": "2.1.0",
+  "description": "Offline PDF studio for Windows and Linux: write with a pen, edit, comment, OCR, convert, sign and protect.",
+  "author": "LucassTml",
+  "license": "AGPL-3.0-or-later",
+  "private": true,
+  "type": "module",
+  "main": "app/main.cjs",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node build.mjs && electron .",
+    "test": "node --test \"test/*.test.js\"",
+    "dist": "node build.mjs && electron-builder --win",
+    "test:app": "node build.mjs --dev && node test/e2e/all.mjs",
+    "dist:linux": "node build.mjs && electron-builder --linux dir"
+  },
+  "devDependencies": {
+    "@fontsource/caveat": "^6.0.1",
+    "@fontsource/dancing-script": "^6.0.1",
+    "@fontsource/homemade-apple": "^6.0.0",
+    "@fontsource/sacramento": "^6.0.0",
+    "@preact/signals": "^2.12.0",
+    "@signpdf/placeholder-plain": "^4.1.0",
+    "@signpdf/signer-p12": "^4.1.0",
+    "@signpdf/signpdf": "^4.1.0",
+    "@tesseract.js-data/deu": "^1.0.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/fra": "^1.0.0",
+    "@tesseract.js-data/ita": "^1.0.0",
+    "@tesseract.js-data/por": "^1.0.0",
+    "@tesseract.js-data/spa": "^1.0.0",
+    "diff": "^9.0.0",
+    "docx": "^9.19.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "exceljs": "^4.4.0",
+    "lucide-static": "^1.96.0",
+    "mammoth": "^1.13.1",
+    "mupdf": "^1.28.6",
+    "node-forge": "^1.4.5",
+    "pptxgenjs": "^4.0.1",
+    "preact": "^11.3.0",
+    "tesseract.js": "^7.0.0"
+  },
+  "build": {
+    "appId": "app.classdf",
+    "productName": "ClassDF",
+    "copyright": "ClassDF contributors",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "app/**/*",
+      "package.json"
+    ],
+    "electronLanguages": [
+      "en-US"
+    ],
+    "compression": "normal",
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.png",
+      "executableName": "ClassDF"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "ClassDF-Setup-${version}.${ext}"
+    },
+    "fileAssociations": [
+      {
+        "ext": "pdf",
+        "name": "PDF Document",
+        "role": "Editor"
+      },
+      {
+        "ext": "xopp",
+        "name": "Xournal++ Notes",
+        "role": "Editor"
+      }
+    ],
+    "linux": {
+      "target": [
+        "dir"
+      ],
+      "executableName": "classdf",
+      "category": "Office",
+      "icon": "build/icon.png"
+    }
+  },
+  "desktopName": "classdf.desktop",
+  "homepage": "https://github.com/LucassTml/ClassDF",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LucassTml/ClassDF.git"
+  },
+  "bugs": "https://github.com/LucassTml/ClassDF/issues"
+}
