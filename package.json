@@ -1,7 +1,7 @@
 {
   "name": "classdf",
   "productName": "ClassDF",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Offline PDF studio for Windows and Linux: write with a pen, edit, comment, OCR, convert, sign and protect.",
   "author": "LucassTml",
   "license": "AGPL-3.0-or-later",
@@ -79,6 +79,11 @@
       {
         "ext": "pdf",
         "name": "PDF Document",
+        "role": "Editor"
+      },
+      {
+        "ext": "classdf",
+        "name": "ClassDF File",
         "role": "Editor"
       },
       {

@@ -28,8 +28,9 @@ function info(d) {
   const perm = {}; for (const k of ['print', 'copy', 'edit', 'annotate', 'form', 'assemble']) try { perm[k] = p.hasPermission(k) } catch { perm[k] = true }
   const layers = []; try { for (let i = 0; i < p.countLayers(); i++) layers.push({ i, name: p.getLayerName(i), on: p.isLayerVisible(i) }) } catch {}
   let outline = []; try { outline = P.outlineTree(p) } catch {}
+  let work = null; try { const w = root.get('CdfWork'); if (w.isString()) work = JSON.parse(w.asString()) } catch {}
   let enc = ''; try { enc = p.getMetaData('encryption') || '' } catch {}
-  return { id: d.id, name: d.name, pages: d.sizes(), meta: { title: m('Title'), author: m('Author'), subject: m('Subject'), keywords: m('Keywords'), creator: m('Creator'), producer: m('Producer'), created: m('CreationDate'), modified: m('ModDate') }, format: p.getMetaData('format'), encryption: /none/i.test(enc) ? '' : enc, perm, outline, layers, attachments: attachments(d), signatures: sigs, xfa, repaired: p.wasRepaired(), objects: p.countObjects(), ...d.state() }
+  return { id: d.id, name: d.name, pages: d.sizes(), meta: { title: m('Title'), author: m('Author'), subject: m('Subject'), keywords: m('Keywords'), creator: m('Creator'), producer: m('Producer'), created: m('CreationDate'), modified: m('ModDate') }, format: p.getMetaData('format'), encryption: /none/i.test(enc) ? '' : enc, perm, outline, layers, work, attachments: attachments(d), signatures: sigs, xfa, repaired: p.wasRepaired(), objects: p.countObjects(), ...d.state() }
 }
 const attachments = d => { try { return Object.entries(d.pdf.getEmbeddedFiles()).map(([k, r]) => { const x = d.pdf.getFilespecParams(r); return { key: k, name: x.filename || k, size: (() => { const n = r.get('EF', 'F', 'Params', 'Size'); return n.isNumber() ? n.asNumber() : r.get('EF', 'F').isStream() ? r.get('EF', 'F').readStream().length : 0 })(), type: x.mimetype } }) } catch { return [] } }
 
@@ -51,6 +52,8 @@ function finish(d, o = {}) {
     const out = C.bytesOf(d.pdf.saveToBuffer(base + ',encrypt=keep')); d.reload = out; return out.slice()
   }
   const t = d.clone()
+  // Working files also remember where you were.
+  const root = t.getTrailer().get('Root'); if (o.work) root.put('CdfWork', t.newString(JSON.stringify(o.work))); else root.delete('CdfWork')
   // Newly embedded fonts are whole files; subset them on the copy so editing can continue.
   if (d.fontsAdded) try { t.subsetFonts() } catch {}
   return C.bytesOf(t.saveToBuffer(base + ',' + crypt))
@@ -110,6 +113,9 @@ export const api = {
   paperOf: ({ doc, page }) => paperOf(D(doc), page),
   setPaper: mut('Page paper', many, (d, a) => { for (const i of a.pages) { K.removeKind(d, i, 'Background'); setPaper(d, i, a.paper) } }),
   addPage: mut('Add page', null, (d, a) => { const s = d.sizes()[a.after]; P.blank(d.pdf, a.after + 1, s.w, s.h); d.invalidate(); const p = paperOf(d, a.after); if (p) setPaper(d, a.after + 1, p); return a.after + 1 }, outlineOf),
+  toXopp: ({ doc }) => { const d = D(doc); if (d.encrypted) throw new Error('Remove the password first. Xournal++ files cannot be protected.'); return XO.toXopp(d, d.name.replace(/\.[^.]+$/, '')) },
+  // For passing on: every mark becomes part of the page.
+  finalPdf: ({ doc }) => { const p = D(doc).clone(); p.bake(true, true); return C.bytesOf(p.saveToBuffer(C.SAVE)) },
   xoppInfo: async ({ bytes }) => XO.xoppPdf(await XO.readXopp(bytes)), fromXopp: async ({ bytes, base }) => XO.fromXopp(await XO.readXopp(bytes), base),
   annotImage: ({ doc, page, id, ids, scale }) => A.annotImage(D(doc), page, ids ?? [id], scale),
   hideAnnot({ doc, page, id, hidden }) { const d = D(doc); A.findAnnot(d, page, id).setHiddenForEditing(hidden); d.lists.delete(page) },

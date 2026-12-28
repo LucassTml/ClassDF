@@ -7,6 +7,7 @@ import { Btn, Icon, Swatches, Slider, clamp, cx } from './ui.jsx'
 import { TextEditor, EditLayer } from './edit.jsx'
 import { drawStroke, shapeAnnot, curveThrough } from './wet.js'
 import { inside, seg, annotAt, annotsIn, boundsOf, startPan } from './hits.js'
+import { cursorCss } from './cursors.js'
 import { keyOf, penButton, penOf, runCommand } from './keys.js'
 import { ManyBar, marksMenu, ruleFor } from './marks.jsx'
 
@@ -75,6 +76,8 @@ export function Page({ d, i, box, scale, near, vp }) {
     if (btn) { d.flush?.(); return penAct(e, p, penOf(btn)) }
     if (d.editing.value && t !== 'edit') { d.flush?.(); return }
     if (placing.value) return place(p)
+    // A lasso selection can be dragged with whatever tool is in hand. Touching anywhere else lets it go.
+    let letGo = false; if (many && t !== 'select' && t !== 'lasso') { if (grips(p)) return dragMany(e, many, selBox(), p); d.picked.value = null; letGo = true }
     if (t === 'select' || MARKUP[t]) {
       if (t === 'select') {
         if (many) { const b = boundsOf(data.annots.filter(a => many.includes(a.id))); if (b && inside(b, p, 3 / scale) && !e.shiftKey) return dragMany(e, many, b, p) }
@@ -88,7 +91,7 @@ export function Page({ d, i, box, scale, near, vp }) {
     if (t === 'note') { add({ type: 'Text', at: p, contents: '', color: st.highlight }, id => { tool.value = 'select'; d.picked.value = { kind: 'annot', page: i, id, open: true } }); return }
     if (t === 'addtext') { e.preventDefault(); d.flush?.(); d.editing.value = { page: i, block: null, at: p }; return }
     if (t === 'edit') return
-    if (t === 'ink' || t === 'marker') return drawInk(e)
+    if (t === 'ink' || t === 'marker') return drawInk(e, null, { skipTap: letGo })
     if (t === 'eraser') return erase(e, p)
     if (t === 'lasso') { const b = many && boundsOf(data.annots.filter(a => many.includes(a.id))); return b && inside(b, p, 3 / scale) && !e.shiftKey ? dragMany(e, many, b, p) : lasso(e, p) }
     if (t === 'space') return makeSpace(e, p)
@@ -119,6 +122,7 @@ export function Page({ d, i, box, scale, near, vp }) {
   }
   const snapTo = q => st.gridSnap && GRID.test(t) ? q.map(v => Math.round(v / st.grid) * st.grid) : q
   const choose = ids => { d.sel.value = null; d.picked.value = !ids.length ? null : ids.length === 1 && t === 'select' ? { kind: 'annot', page: i, id: ids[0] } : { kind: 'annots', page: i, ids } }
+  const selBox = () => many && boundsOf(data.annots.filter(a => many.includes(a.id))), grips = p => { const b = selBox(); return !!b && inside(b, p, 8 / scale) }
   function dragMany(e, ids, r, p) {
     let on = false, to = r
     track(e, m => {
@@ -159,14 +163,14 @@ export function Page({ d, i, box, scale, near, vp }) {
   async function linkDialog(r) { const v = await ask({ kind: 'link', title: 'Add a link', pages: d.pages.value.length }); if (v) await d.do('addLink', { page: i, rect: r, ...(v.uri ? { uri: v.uri } : { page_: v.page, uri: `#page=${v.page + 1}` }) }).catch(fail) }
   // A special pen button: dragging does one thing, a tap can do another.
   function penAct(e, p, { draw, tap }) {
-    const act = () => { if (draw === 'eraser') erase(e, p); if (draw === 'lasso') lasso(e, p); if (draw === 'space') makeSpace(e, p); if (draw === 'hand') startPan(root.current.closest('.viewer'), e); if (draw === 'marker') drawInk(e, null, { marker: true }); if (draw.startsWith('ink:')) drawInk(e, null, { pen: +draw[4] }) }
+    const act = () => { if (draw === 'eraser') erase(e, p); if (draw === 'lasso') grips(p) ? dragMany(e, many, selBox(), p) : lasso(e, p); if (draw === 'space') makeSpace(e, p); if (draw === 'hand') startPan(root.current.closest('.viewer'), e); if (draw === 'marker') drawInk(e, null, { marker: true }); if (draw.startsWith('ink:')) drawInk(e, null, { pen: +draw[4] }) }
     if (!tap) return act()
     const el = root.current, off = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', off) }, mv = m => { if (Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > 5) { off(); act() } }, up = () => { off(); runCommand(tap) }
     el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', off)
   }
-  function drawInk(e, over, { marker = t === 'marker' && !over, pen = st.pen } = {}) {
+  function drawInk(e, over, { marker = t === 'marker' && !over, pen = st.pen, skipTap } = {}) {
     const look = { ...penLook({ ...st, pen }, marker), ...over }, mark = look.pen === 'marker'
-    drawStroke(e, { root: root.current, P, scale, box, look, snap: st.snap && !over, hold: st.hold && !over, min: mark ? 24 : 30, rule: ruleFor(e, root.current, scale, look.width), done(pts, s, L) {
+    drawStroke(e, { root: root.current, P, scale, box, look, snap: st.snap && !over, hold: st.hold && !over, skipTap, min: mark ? 24 : 30, rule: ruleFor(e, root.current, scale, look.width), done(pts, s, L) {
       wets.current.push(L); const ink = { type: 'Ink', author: author(), ink: [pts], color: look.color, opacity: look.opacity ?? 1, pen: look.pen, dash: look.dash }
       d.do(...(s ? ['addSnapped', { page: i, ink, shape: { author: author(), ...shapeAnnot(s, look) } }] : ['addAnnot', { page: i, annot: ink }])).then(() => { L.ver = d.ver.value[i]; sweep() }, x => { L.el.remove(); wets.current = wets.current.filter(w => w !== L); fail(x) })
     } })
@@ -190,15 +194,16 @@ export function Page({ d, i, box, scale, near, vp }) {
     if (g.as === 'cert') { sheet.value = { ...sheet.value, id: 'certify', spot: { page: i, rect: r } }; return }
     if (g.as === 'content') { await d.do('addImage', { page: i, bytes: g.bytes, rect: r }); tool.value = 'edit' } else { const id = await d.do('addAnnot', { page: i, annot: { type: 'Stamp', rect: r, image: g.bytes, author: author(), contents: g.label } }); tool.value = 'select'; d.picked.value = { kind: 'annot', page: i, id } }
   })
-  const move = e => { if (placing.value) setDraft({ kind: 'place', at: P(e) }); else if (draft?.kind === 'poly' && !e.buttons) setDraft({ ...draft, at: snapTo(P(e)) }); else if (t === 'eraser' && !e.buttons) setDraft({ kind: 'erase', at: P(e) }) }
+  const move = e => { if (many) root.current.classList.toggle('grip', !e.buttons && t !== 'select' && grips(P(e))); if (placing.value) setDraft({ kind: 'place', at: P(e) }); else if (draft?.kind === 'poly' && !e.buttons) setDraft({ ...draft, at: snapTo(P(e)) }); else if (t === 'eraser' && !e.buttons) setDraft({ kind: 'erase', at: P(e) }) }
   useEffect(() => { if (!hold.current && draft?.kind !== 'box') setDraft(null) }, [t, placing.value])
   const menuAt = e => { if (e.defaultPrevented || e.target.closest('.pdf-link') || (e.target.closest('.no-page') && !e.target.closest('.handle, .picked'))) return; e.preventDefault(); if (e.pointerType === 'pen' || view.value !== 'read' || d.editing.value) return; const p = P(e), a = annotAt(data.annots, p, 5 / scale), had = many && (a ? many.includes(a.id) : inside(boundsOf(data.annots.filter(x => many.includes(x.id))) ?? [0, 0, -1, -1], p)); if (a && !had) { d.sel.value = null; d.picked.value = { kind: 'annot', page: i, id: a.id } } marksMenu(d, { x: e.clientX, y: e.clientY, page: i, point: p, annot: a, marks: !!a || had }) }
   useEffect(() => { const k = e => { if (e.key === 'Escape') setDraft(null); if (e.key === 'Enter' && draft?.kind === 'poly') polyClick({ detail: 2 }, draft.at) }; if (draft?.kind === 'poly') { addEventListener('keydown', k); return () => removeEventListener('keydown', k) } }, [draft])
 
   const sel = d.sel.value, hits = d.search.value.hits, S = v => v * scale, R = (r, c, k, extra) => <rect key={k} class={c} x={S(r[0])} y={S(r[1])} width={S(r[2] - r[0])} height={S(r[3] - r[1])} {...extra} />
+  const look = (t === 'ink' || t === 'marker') && penLook(st, t === 'marker'), writes = look ? cursorCss(st.cursor, look.color, look.width * scale) : undefined
   let selRects = []; if (sel && text) { const [a, b] = ordered(sel); if (i >= a.page && i <= b.page) selRects = rects(text, i === a.page ? a.ix : 0, i === b.page ? b.ix : text.chars.length) }
   const pa = picked?.kind === 'annot' && data.annots.find(a => a.id === picked.id), shapeBox = pa && (pa.box ?? pa.rect), fieldsOn = t === 'select' || t === 'form' || FIELD[t], sp = speaking.value?.page === i && speaking.value.rect
-  return <div ref={root} class={cx('page', fresh && 'fresh', (picked || (sel?.done && ordered(sel)[1].page === i) || d.editing.value?.page === i) && 'lift')} data-page={i} style={{ transform: `translate(${box.x}px,${box.y}px)`, width: box.w, height: box.h }} onPointerDown={down} onContextMenu={menuAt} onPointerMove={move} onPointerLeave={() => { if (/place|erase/.test(draft?.kind) && !hold.current) setDraft(null) }}
+  return <div ref={root} class={cx('page', fresh && 'fresh', (picked || (sel?.done && ordered(sel)[1].page === i) || d.editing.value?.page === i) && 'lift')} data-page={i} style={{ transform: `translate(${box.x}px,${box.y}px)`, width: box.w, height: box.h, cursor: writes }} data-cursor={writes ? st.cursor : undefined} onPointerDown={down} onContextMenu={menuAt} onPointerMove={move} onPointerLeave={() => { if (/place|erase/.test(draft?.kind) && !hold.current) setDraft(null) }}
     onDblClick={e => { if (t === 'select' && pa) d.picked.value = { ...picked, open: true } }}>
     <canvas ref={cv} class="raster" /><canvas ref={hd} class="raster hd" />
     <svg class="over" width={box.w} height={box.h}>
@@ -245,7 +250,7 @@ function Draft({ d, S, R, st, t, g }) {
 export function Handles({ rect: r, S, scale, line, resize = true, ratio, onStart, onDrag, onEnd, onLine, move, nodes }) {
   const small = useRef(false), busy = useRef(false)
   const grab = (e, kx, ky) => {
-    if (e.button) return; e.stopPropagation(); e.preventDefault(); const s = [e.clientX, e.clientY], el = e.currentTarget; el.setPointerCapture(e.pointerId); let to = r, on = false; busy.current = true
+    if (e.button && e.pointerType !== 'pen') return; e.stopPropagation(); e.preventDefault(); const s = [e.clientX, e.clientY], el = e.currentTarget; el.setPointerCapture(e.pointerId); let to = r, on = false; busy.current = true
     const mv = m => { const dx = (m.clientX - s[0]) / scale, dy = (m.clientY - s[1]) / scale; if (!on) { on = true; onStart?.() }
       if (kx === 'm') to = [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy]; else { to = [...r]; if (kx < 0) to[0] = Math.min(r[2] - 6, r[0] + dx); if (kx > 0) to[2] = Math.max(r[0] + 6, r[2] + dx); if (ky < 0) to[1] = Math.min(r[3] - 6, r[1] + dy); if (ky > 0) to[3] = Math.max(r[1] + 6, r[3] + dy); if ((ratio ? !m.shiftKey : m.shiftKey) && kx && ky) { const q = (r[3] - r[1]) / (r[2] - r[0]), w = to[2] - to[0]; if (ky > 0) to[3] = to[1] + w * q; else to[1] = to[3] - w * q } } onDrag(to) }
     const up = () => { busy.current = false; el.removeEventListener('pointermove', mv); if (on) onEnd(to) }; el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up, { once: true })

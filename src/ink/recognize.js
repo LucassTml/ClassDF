@@ -130,6 +130,17 @@ function tidy(v) {
   return { kind: 'polygon', points: l }
 }
 
+/* Resize a shape by dragging from where the pen is resting, the way a corner or side handle would: the far side
+   stays put. Circles, squares and other even shapes keep their proportions. */
+export function stretch(s, from, to, min = 8) {
+  const p = shapePoints(s), xs = p.map(q => q[0]), ys = p.map(q => q[1]), a = [Math.min(...xs), Math.min(...ys)], b = [Math.max(...xs), Math.max(...ys)], even = s.circle || s.square || s.regular || s.kind === 'curve', size = [0, 1].map(k => Math.max(b[k] - a[k], 0.01))
+  const side = [0, 1].map(k => { const r = (from[k] - (a[k] + b[k]) / 2) / size[k]; return Math.abs(r) < 0.2 ? 0 : Math.sign(r) }), d = [to[0] - from[0], to[1] - from[1]]
+  let f = [0, 1].map(k => 1 + (side[k] || 1) * d[k] / size[k]) // from the middle of a side, right and down still mean bigger
+  if (even) { const k = Math.abs(f[1] - 1) >= Math.abs(f[0] - 1) ? 1 : 0; f = [f[k], f[k]]; const low = min / Math.min(...size); if (f[0] < low) f = [low, low] } else f = f.map((v, k) => Math.max(v, Math.min(1, min / size[k])))
+  const fix = [0, 1].map(k => side[k] > 0 ? a[k] : side[k] < 0 ? b[k] : (a[k] + b[k]) / 2), m = q => [0, 1].map(k => fix[k] + (q[k] - fix[k]) * f[k])
+  return s.rect ? { ...s, rect: [...m([s.rect[0], s.rect[1]]), ...m([s.rect[2], s.rect[3]])] } : { ...s, points: s.points.map(m) }
+}
+
 // A shape as a list of points, for previews and for the settling animation.
 export function shapePoints(s) {
   if (s.kind === 'rect') { const [a, b, c, d] = s.rect; return [[a, b], [c, b], [c, d], [a, d], [a, b]] }

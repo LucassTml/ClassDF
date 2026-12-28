@@ -8,6 +8,6 @@ Icon=classdf
 Terminal=false
 Categories=Office;Viewer;
 Keywords=pdf;annotate;pen;handwriting;notes;ocr;sign;merge;xournal;
-MimeType=application/pdf;application/x-xopp;application/x-xojpp;application/epub+zip;
+MimeType=application/pdf;application/x-classdf;application/x-xopp;application/x-xojpp;application/epub+zip;
 StartupWMClass=classdf
 StartupNotify=true

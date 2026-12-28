@@ -15,7 +15,17 @@ const KINDS = {
   info: ({ m }) => <div class="pad"><h2>{m.title}</h2><p class="pre">{m.text}</p><div class="foot"><span class="grow" /><Btn kind="primary" label="OK" onClick={() => m.done(true)} /></div></div>,
   password: ({ m }) => <form class="pad" onSubmit={e => { e.preventDefault(); m.done(e.currentTarget.pw.value) }}><h2>{m.title}</h2><p>{m.text}</p><input name="pw" type="password" aria-label="Password" placeholder="Password" autocomplete="off" />{m.error && <p class="err" role="alert">{m.error}</p>}<Foot m={m} ok="Open" /></form>,
   text: ({ m }) => <form class="pad" onSubmit={e => { e.preventDefault(); m.done(e.currentTarget.v.value.trim()) }}><h2>{m.title}</h2>{m.multiline ? <textarea name="v" rows={4} aria-label={m.title} defaultValue={m.value} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); m.done(e.currentTarget.value.trim()) } }} /> : <input name="v" aria-label={m.title} defaultValue={m.value} />}<Foot m={m} ok={m.ok || 'OK'} /></form>,
-  link: LinkBody, signature: SignatureBody
+  link: LinkBody, signature: SignatureBody, saveas: SaveAsBody, update: UpdateBody
+}
+// Release notes, without the download table and Markdown marks.
+const plainNotes = s => s.replace(/\r/g, '').replace(/^## Downloads[\s\S]*?(?=^## |(?![\s\S]))/m, '').split('\n').filter(l => !/^\s*\|/.test(l)).join('\n').replace(/^#+\s*/gm, '').replace(/^\s*[-*]\s+/gm, '• ').replace(/\*\*|`/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\n{3,}/g, '\n\n').trim()
+function UpdateBody({ m }) {
+  const u = m.update, mb = u.size ? ` (${Math.round(u.size / 1048576)} MB)` : '', how = { installed: 'ClassDF will close, update and open again with your files.', portable: 'This copy was not installed. The update runs the installer, which sets ClassDF up properly.', pacman: 'You will be asked for your password, then ClassDF opens again with your files.', folder: 'ClassDF will update this folder and open again with your files.' }[u.how] || 'This copy cannot update itself. The download page will open in your browser.'
+  return <div class="pad"><h2>{m.title}</h2>{plainNotes(u.notes) && <p class="pre">{plainNotes(u.notes)}</p>}<p>{how}</p><div class="foot"><span class="grow" /><Btn label="Later" onClick={() => m.done(null)} /><Btn kind="primary" label={/^(manual|source)$/.test(u.how) ? 'Open page' : `Update${mb}`} onClick={() => m.done(true)} /></div></div>
+}
+const FORMATS = [['classdf', 'ClassDF file', '.classdf', 'Everything stays editable, and it opens where you left off. Best while you are still working.'], ['pdf', 'PDF', '.pdf', 'Opens anywhere. Your marks can still be edited in ClassDF.'], ['final', 'Final PDF', '.pdf', 'Marks and form answers become part of the page. For handing in or sending.'], ['xopp', 'Xournal++ notes', '.xopp', 'Strokes, shapes and text stay editable in Xournal++. The rest goes into a PDF saved beside it; keep both files together.']]
+function SaveAsBody({ m }) {
+  return <div class="pad"><h2>{m.title}</h2><div class="formats">{FORMATS.map(([k, t, ext, text]) => <button type="button" key={k} class={k === (m.now || (m.xopp ? 'xopp' : 'classdf')) ? 'primary' : ''} onClick={() => m.done(k)}><b>{t}<small>{ext}</small></b><span>{text}</span></button>)}</div><div class="foot"><span class="grow" /><Btn label="Cancel" onClick={() => m.done(null)} /></div></div>
 }
 function LinkBody({ m }) {
   const [to, setTo] = useState(m.uri || !(m.page >= 0) ? 'web' : 'page'), [err, setErr] = useState('')

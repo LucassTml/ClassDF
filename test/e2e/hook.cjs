@@ -5,6 +5,8 @@ app.setPath('userData', process.env.CLASSDF_TEST_DATA); app.commandLine.appendSw
 let clip = '', items = []; const { ClipboardItem, nativeImage } = require('electron'); for (const k of ['read', 'write', 'readText', 'writeText']) if (typeof clipboard[k] !== 'function') throw new Error('clipboard.' + k + ' no longer exists')
 clipboard.writeText = async t => { clip = t; items = [] }; clipboard.readText = async () => /^image:/.test(clip) ? '' : clip; clipboard.read = async () => items
 clipboard.write = async l => { items = l; clip = 'image:' + nativeImage.createFromBuffer(Buffer.from(await (await l[0].getType('image/png')).arrayBuffer())).getSize().width }; void ClipboardItem
+// A pretend update, so tests never download or install anything. linux.mjs and update.mjs use the real one.
+{ const { ipcMain } = require('electron'), real = ipcMain.handle.bind(ipcMain), say = (e, p) => e.sender.send('update-progress', p); const fake = { updateCheck: () => ({ version: '9.9.9', how: 'installed', notes: '## Downloads\n| a | b |\n\n## New\n\n- **Faster** things', page: 'https://example.org/', size: 5e7 }), updateGet: async e => { for (let p = 0; p <= 1; p += 0.25) { say(e, p); await new Promise(r => setTimeout(r, 90)) } }, updateInstall: () => { log.push(['install']); return {} } }; ipcMain.handle = (c, f) => real(c, (e, n, a) => fake[n] ? fake[n](e, ...a) : f(e, n, a)) }
 const q = { open: [], save: [] }, log = []
 dialog.showOpenDialog = async () => { const f = q.open.shift(); log.push(['open', f]); return { canceled: !f, filePaths: f || [] } }
 dialog.showSaveDialog = async (_, o) => { const f = q.save.shift(); log.push(['save', f, o.defaultPath]); return { canceled: !f, filePath: f } }

@@ -4,4 +4,9 @@
     <comment>Xournal++ notes</comment>
     <glob pattern="*.xopp"/>
   </mime-type>
+  <mime-type type="application/x-classdf">
+    <comment>ClassDF file</comment>
+    <sub-class-of type="application/pdf"/>
+    <glob pattern="*.classdf"/>
+  </mime-type>
 </mime-info>

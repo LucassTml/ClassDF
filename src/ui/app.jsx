@@ -17,6 +17,7 @@ import { dispatch, editing } from './keys.js'
 import './commands.jsx'
 import { Shortcuts } from './shortcuts.jsx'
 import { live } from './wet.js'
+import { afterStart } from './updates.js'
 
 // Numbers in style objects are pixels, except for unitless properties.
 const UNITLESS = /^(--|opacity|zIndex|fontWeight|lineHeight|flex|order|scale|aspectRatio)/, prev = options.vnode
@@ -56,7 +57,7 @@ const start = guard(async () => {
   settings.value = await host.call('settings'); if (settings.value.style) style.value = { ...style.value, ...settings.value.style }; if (settings.value.style?.penButton && !settings.value.pen) setSettings({ pen: { side: { draw: settings.value.style.penButton, tap: '' } } }); host.call('caps').then(c => { caps.value = c })
   effect(() => { const k = dark.value; document.documentElement.dataset.theme = k ? 'dark' : 'light'; host.call('theme', settings.value.theme === 'dark' ? true : settings.value.theme === 'light' ? false : null); host.call('overlay', { color: '#00000000', symbolColor: k ? '#e8e9ea' : '#1b1c1d', height: 44 }) })
   effect(() => { host.call('title', active.value ? `${active.value.name.value} – ClassDF` : 'ClassDF') })
-  render(<App />, document.getElementById('root')); host.on('open', openPaths); host.on('close', closeAll); const files = await host.call('ready'); await offerRecovery(); await openPaths(files)
+  render(<App />, document.getElementById('root')); host.on('open', openPaths); host.on('close', closeAll); const files = await host.call('ready'); await offerRecovery(); await openPaths(files); await afterStart()
 })
 start(); window.classdf = { docs, active, engine } // handy in the developer tools, and used by the end-to-end tests
 window.addEventListener('unhandledrejection', e => { if (e.reason?.code !== 'CANCELLED') console.error(e.reason) })

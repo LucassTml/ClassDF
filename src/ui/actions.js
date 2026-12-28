@@ -2,6 +2,7 @@ import { batch } from '@preact/signals'
 import { engine, jobs, host, onCopy } from './engine.js'
 import { Doc, docs, active, settings, setSettings, toast, fail, working, ask, view, tool, sheet, guard } from './state.js'
 
+const PDF = /\.(pdf|classdf)$/i // a .classdf working file is a PDF inside, so nothing is ever locked in
 const XOPP = /\.(xopp|xoj)$/i
 const NATIVE = /\.(pdf|png|jpe?g|webp|gif|bmp|tiff?|epub|cbz|fb2|txt)$/i
 export const baseName = n => n.replace(/\.[^.]+$/, '')
@@ -9,7 +10,7 @@ const dirOf = p => p.replace(/[\\/][^\\/]*$/, '')
 
 // Anything → PDF bytes. Office, HTML and Markdown go through the host; the rest through the engine.
 export async function asPdf(f) {
-  if (/\.pdf$/i.test(f.name)) return f.bytes
+  if (PDF.test(f.name)) return f.bytes
   if (XOPP.test(f.name)) { // Xournal++ keeps the PDF under the notes in a separate file
     const bg = await jobs('xoppInfo', { bytes: f.bytes }); let base = null
     if (bg) { base = await host.call('xoppPdf', { path: f.path, name: bg.filename, domain: bg.domain }); if (!base) { const r = await ask({ kind: 'confirm', title: 'Where is the PDF under these notes?', text: `ClassDF could not find “${bg.filename.split(/[\\/]/).pop()}”. Without it, those pages open blank.`, ok: 'Choose the PDF', other: 'Open without it' }); if (!r) throw Object.assign(new Error('cancelled'), { code: 'CANCELLED' }); if (r === true) base = (await host.call('pick', { kind: 'pdf', multi: false }))[0]?.bytes } }
@@ -22,7 +23,7 @@ export async function asPdf(f) {
 
 export async function openFile(f, { quiet } = {}) {
   const there = f.path && docs.value.find(d => d.path.value === f.path); if (there) return activate(there)
-  const isPdf = /\.pdf$/i.test(f.name)
+  const isPdf = PDF.test(f.name)
   return working(isPdf ? 'Opening' : 'Converting to PDF', async () => {
     let bytes = isPdf ? f.bytes : await asPdf(f), password, info
     for (; ;) {
@@ -31,7 +32,7 @@ export async function openFile(f, { quiet } = {}) {
         password = await ask({ kind: 'password', title: 'This file is locked', text: f.name, error: e.code === 'WRONG_PASSWORD' ? 'That password did not work. Try again.' : '' }); if (password == null) return
       }
     }
-    const d = new Doc(info, isPdf ? f.path : ''); d.password = password; d.source = f.path; if (!isPdf || f.unsaved) d.dirty.value = d.fresh = true
+    const d = new Doc(info, isPdf ? f.path : ''); d.password = password; d.source = f.path; const w = info.work; if (w && /\.classdf$/i.test(f.name)) { if (w.layout) d.layout.value = w.layout; d.fit.value = w.fit ?? null; if (w.zoom) d.zoom.value = w.zoom; setTimeout(() => { d.goto.value = { page: Math.min(w.page || 0, info.pages.length - 1), y: w.y ?? null, n: Math.random(), instant: true } }, 60) } if (!isPdf || f.unsaved) d.dirty.value = d.fresh = true
     batch(() => { docs.value = [...docs.value, d]; active.value = d; view.value = 'read'; tool.value = 'select'; sheet.value = null })
     if (f.path) remember(f.path, f.name, info.pages.length)
     if (info.repaired) toast('This file was damaged. ClassDF repaired it. Save to keep the repair.')
@@ -48,17 +49,28 @@ export function activate(d) { if (active.value === d) return; batch(() => { acti
 export const newDoc = guard(async (size = [595.28, 841.89], paper) => { const i = await engine('blank', { w: size[0], h: size[1], paper }), d = new Doc(i, ''); d.dirty.value = d.fresh = true; batch(() => { docs.value = [...docs.value, d]; active.value = d; view.value = 'read' }); return d })
 
 export async function commitEdits(d) { document.activeElement?.blur?.(); await d?.flush?.() }
+export const formatOf = p => !p ? '' : /\.classdf$/i.test(p) ? 'classdf' : XOPP.test(p) ? 'xopp' : 'pdf'
+async function writeAs(d, path, how) {
+  if (how === 'xopp') { if (d.encrypt) throw new Error('Xournal++ files cannot have a password.'); const r = await engine('toXopp', { doc: d.id }); if (r.pdf) await host.call('write', { path: path + '.bg.pdf', bytes: r.pdf }); return host.call('write', { path, bytes: r.xopp }) }
+  if (how === 'final') return host.call('write', { path, bytes: await engine('finalPdf', { doc: d.id }) })
+  const work = how === 'classdf' ? { page: d.current.value, y: 0, zoom: d.zoom.value, fit: d.fit.value, layout: d.layout.value } : undefined
+  return host.call('write', { path, bytes: await engine('save', { doc: d.id, work, ...(d.encrypt !== undefined ? { encrypt: d.encrypt } : {}) }) })
+}
 export async function save(d = active.value, { as } = {}) {
   if (!d) return false
   try {
     await commitEdits(d)
     let path = d.path.value
     if (!as && path && d.info.value.signatures && d.dirty.value) { const r = await ask({ kind: 'confirm', title: 'Saving will invalidate a signature', text: 'This document is digitally signed. Saving your changes over it breaks the signature.', ok: 'Save a copy', other: 'Save anyway' }); if (!r) return false; if (r === true) as = true }
-    if (as || !path) { path = await host.call('askPath', { name: d.name.value, dir: d.source ? dirOf(d.source) : undefined }); if (!path) return false }
-    await working('Saving', async () => {
-      const bytes = await engine('save', { doc: d.id, ...(d.encrypt !== undefined ? { encrypt: d.encrypt } : {}) })
-      await host.call('write', { path, bytes })
-    })
+    if (as || !path) {
+      const how = await ask({ kind: 'saveas', title: 'Save as', now: formatOf(path), xopp: XOPP.test(d.source || ''), name: baseName(d.name.value) }); if (!how) return false
+      const ext = how === 'final' ? 'pdf' : how, to = await host.call('askPath', { name: `${baseName(d.name.value)}${how === 'final' ? ' final' : ''}.${ext}`, dir: d.path.value ? dirOf(d.path.value) : d.source ? dirOf(d.source) : undefined }); if (!to) return false
+      // Handing out a copy does not change which file you are working on.
+      const copy = how === 'final' || (how === 'pdf' && /^(classdf|xopp)$/.test(formatOf(path))) || (how === 'xopp' && !XOPP.test(d.source || '') && formatOf(path) !== 'xopp')
+      if (copy) { await working('Saving', () => writeAs(d, to, how)); const f = to.split(/[\\/]/).pop(); toast(d.path.value ? `Saved ${f}. You are still working on ${d.name.value}.` : `Saved ${f}`, { ms: 6000, action: { label: 'Show in folder', run: () => host.call('reveal', to) } }); return true }
+      path = to
+    }
+    await working('Saving', () => writeAs(d, path, formatOf(path)))
     const s = await engine('saved', { doc: d.id }); d.apply({ ...s, changed: 'changed' in s ? s.changed : [] })
     if (d.encrypt !== undefined && d.encrypt !== null) d.password = d.encrypt.user || d.encrypt.owner
     d.fresh = false; d.path.value = path; d.name.value = path.split(/[\\/]/).pop(); d.dirty.value = false

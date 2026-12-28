@@ -1,13 +1,13 @@
 # Builds an installable Arch package from the Linux build of ClassDF.
 # Usage: put classdf-<version>-linux-x64.tar.gz in this folder, then run: makepkg -si
 pkgname=classdf
-pkgver=2.1.0
+pkgver=2.2.0
 pkgrel=1
 pkgdesc="Offline PDF studio: write with a pen, edit, comment, OCR, convert, sign and protect"
 arch=('x86_64')
 url="https://github.com/LucassTml/ClassDF"
 license=('AGPL-3.0-or-later')
-depends=('gtk3' 'nss' 'alsa-lib' 'libcups' 'libxss' 'libxtst' 'mesa' 'xdg-utils' 'hicolor-icon-theme' 'ttf-liberation')
+depends=('gtk3' 'nss' 'alsa-lib' 'libcups' 'libxss' 'libxtst' 'mesa' 'xdg-utils' 'hicolor-icon-theme' 'ttf-liberation' 'polkit')
 optdepends=('libreoffice-fresh: convert Office files with the closest results'
             'speech-dispatcher: read aloud'
             'noto-fonts: wider language coverage when adding text'

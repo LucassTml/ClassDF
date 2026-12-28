@@ -1,12 +1,12 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, nativeTheme, session, Menu, clipboard, ClipboardItem } = require('electron')
 const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), { pathToFileURL } = require('url'), { execFile } = require('child_process'), crypto = require('crypto')
-const fonts = require('./fonts.cjs'), sig = require('./sign.cjs')
+const fonts = require('./fonts.cjs'), sig = require('./sign.cjs'), updates = require('./update.cjs')
 
 const UI = path.join(__dirname, 'ui')
 protocol.registerSchemesAsPrivileged([{ scheme: 'classdf', privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true, stream: true } }])
 if (process.platform === 'linux') app.commandLine.appendSwitch('enable-speech-dispatcher') // system voices for Read aloud
 if (!app.requestSingleInstanceLock()) app.quit()
-const OPENABLE = /\.(pdf|png|jpe?g|webp|gif|bmp|tiff?|svg|epub|cbz|fb2|txt|md|html?|docx?|rtf|odt|xlsx?|ods|csv|pptx?|odp|xopp|xoj)$/i
+const OPENABLE = /\.(pdf|classdf|png|jpe?g|webp|gif|bmp|tiff?|svg|epub|cbz|fb2|txt|md|html?|docx?|rtf|odt|xlsx?|ods|csv|pptx?|odp|xopp|xoj)$/i
 let win, ready = false, pending = [], allowClose = false
 const pdfArgs = argv => argv.slice(1).filter(a => !a.startsWith('-') && OPENABLE.test(a) && fs.existsSync(a) && fs.statSync(a).isFile())
 
@@ -69,7 +69,8 @@ async function officeToPdf(name, bytes) {
   } finally { drop(dir) }
 }
 
-const filters = { pdf: [{ name: 'PDF', extensions: ['pdf'] }], open: [{ name: 'Documents and images', extensions: 'pdf png jpg jpeg webp gif bmp tif tiff svg epub cbz fb2 txt md html htm docx doc rtf odt xlsx xls ods csv pptx ppt odp xopp xoj'.split(' ') }, { name: 'PDF', extensions: ['pdf'] }, { name: 'All files', extensions: ['*'] }], image: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'tif', 'tiff'] }], cert: [{ name: 'Certificates', extensions: ['p12', 'pfx'] }], data: [{ name: 'Form data', extensions: ['json', 'fdf', 'csv'] }], comments: [{ name: 'Comments', extensions: ['xfdf', 'xml'] }], any: [{ name: 'All files', extensions: ['*'] }] }
+const TYPE = { pdf: 'PDF', classdf: 'ClassDF file', xopp: 'Xournal++ notes' }
+const filters = { pdf: [{ name: 'PDF', extensions: ['pdf', 'classdf'] }], open: [{ name: 'Documents and images', extensions: 'pdf classdf png jpg jpeg webp gif bmp tif tiff svg epub cbz fb2 txt md html htm docx doc rtf odt xlsx xls ods csv pptx ppt odp xopp xoj'.split(' ') }, { name: 'PDF', extensions: ['pdf'] }, { name: 'All files', extensions: ['*'] }], image: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'tif', 'tiff'] }], cert: [{ name: 'Certificates', extensions: ['p12', 'pfx'] }], data: [{ name: 'Form data', extensions: ['json', 'fdf', 'csv'] }], comments: [{ name: 'Comments', extensions: ['xfdf', 'xml'] }], any: [{ name: 'All files', extensions: ['*'] }] }
 let marks = null
 const readFile = async p => ({ path: p, name: path.basename(p), bytes: new Uint8Array(await fsp.readFile(p)), mtime: fs.statSync(p).mtimeMs })
 
@@ -83,14 +84,17 @@ const api = {
   async pickFolder() { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : r.filePaths[0] },
   read: readFile, exists: p => fs.existsSync(p),
   async saveAs({ name, bytes, dir }) { const ext = path.extname(name).slice(1) || 'pdf', r = await dialog.showSaveDialog(win, { defaultPath: dir ? path.join(dir, name) : name, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] }); if (r.canceled) return null; await writeSafe(r.filePath, bytes); return r.filePath },
-  async askPath({ name, dir }) { const ext = path.extname(name).slice(1) || 'pdf', r = await dialog.showSaveDialog(win, { defaultPath: dir ? path.join(dir, name) : name, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] }); return r.canceled ? null : r.filePath },
+  async askPath({ name, dir }) { const ext = path.extname(name).slice(1) || 'pdf', r = await dialog.showSaveDialog(win, { defaultPath: dir ? path.join(dir, name) : name, filters: [{ name: TYPE[ext] || ext.toUpperCase(), extensions: [ext] }] }); if (r.canceled) return null; return path.extname(r.filePath).toLowerCase() === '.' + ext ? r.filePath : `${r.filePath}.${ext}` }, // Linux dialogs do not add the ending themselves
   write: ({ path: p, bytes }) => writeSafe(p, bytes),
   async writeMany({ dir, files }) { const out = []; for (const f of files) { const p = unique(path.join(dir, path.basename(f.name).replace(/[\\/:*?"<>|]/g, '_'))); await writeSafe(p, f.bytes); out.push(p) } return out },
   reveal: p => shell.showItemInFolder(p),
   external(u) { if (/^(https?|mailto):/i.test(u)) shell.openExternal(u) },
   office: ({ name, bytes }) => officeToPdf(name, bytes),
   web: ({ url, landscape, size }) => { if (!/^https?:\/\//i.test(url)) throw new Error('Enter a web address that starts with http:// or https://'); return htmlToPdf({ url, landscape, size, scripts: true }) },
-  caps: () => ({ libreoffice: !!soffice(), version: app.getVersion() }),
+  updateCheck: () => updates.check(),
+  updateGet: () => updates.download(p => win.webContents.send('update-progress', p)),
+  async updateInstall() { const r = await updates.install(); if (r.command) return r; allowClose = true; if (r.restart) app.relaunch({ execPath: r.restart, args: [] }); setTimeout(() => app.quit(), 150); return {} },
+  caps: () => ({ libreoffice: !!soffice(), version: app.getVersion(), copy: updates.kind() }),
   families: () => fonts.families(),
   async printPages({ pages }) {
     const dir = await tmp(), w = new BrowserWindow({ show: false, parent: win, webPreferences: { sandbox: true, javascript: false } })

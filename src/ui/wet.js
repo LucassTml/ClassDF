@@ -1,7 +1,7 @@
 // The ink you see while the pen is down. It is drawn straight to a canvas, bypassing the interface's
 // rendering, and stays until the page itself has been redrawn with the finished stroke.
 import { Smoother, simplify, widthFor } from '../ink/stroke.js'
-import { recognize, resample, shapePoints } from '../ink/recognize.js'
+import { recognize, resample, shapePoints, stretch } from '../ink/recognize.js'
 
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 export let live = null // the stroke being drawn, so a second finger or Escape can cancel it
@@ -25,23 +25,26 @@ function settle(L, from, shape, look) {
     let best = Infinity, pick = b; for (const l of [b, [...b].reverse()]) for (let s = 0; s < n; s += 3) { let c = 0; for (let k = 0; k < n; k += 6) { const q = l[(k + s) % n]; c += (a[k][0] - q[0]) ** 2 + (a[k][1] - q[1]) ** 2 } if (c < best) { best = c; pick = [...l.slice(s), ...l.slice(0, s)] } } b.splice(0, n, ...pick)
   }
   const final = () => { L.wipe(L.ctx); trace(L.ctx, to, look.width, look.dash) }; L.wipe(L.tctx); if (still()) { final(); return Promise.resolve() }
-  return new Promise(done => { const t0 = performance.now(), f = t => { const k = Math.min(1, (t - t0) / 190), e = 1 - (1 - k) ** 3; if (k >= 1) { final(); return done() } L.wipe(L.ctx); trace(L.ctx, a.map((p, j) => [p[0] + (b[j][0] - p[0]) * e, p[1] + (b[j][1] - p[1]) * e]), look.width, look.dash); requestAnimationFrame(f) }; requestAnimationFrame(f) })
+  return new Promise(done => { const t0 = performance.now(), f = t => { if (L.taken) return done(); const k = Math.min(1, (t - t0) / 190), e = 1 - (1 - k) ** 3; if (k >= 1) { final(); return done() } L.wipe(L.ctx); trace(L.ctx, a.map((p, j) => [p[0] + (b[j][0] - p[0]) * e, p[1] + (b[j][1] - p[1]) * e]), look.width, look.dash); requestAnimationFrame(f) }; requestAnimationFrame(f) })
 }
 
 /* look: {color, width, opacity, feel, steady, dash, pen}. rule(p) bends points onto a ruler, when one is near.
    done(points, shape, layer) gets the finished stroke, and the shape it became, if any. */
-export function drawStroke(e, { root, P, scale, box, look, snap, hold = true, min, rule, done }) {
+export function drawStroke(e, { root, P, scale, box, look, snap, hold = true, min, rule, skipTap, done }) {
   const L = layer(root, scale, box, look), pen = e.pointerType === 'pen', sm = new Smoother({ steady: rule ? 0 : look.steady ?? 0.3, step: 1.1 / scale, min: 0.35 / scale }), dash = look.dash?.length ? look.dash : null
   const at = m => { const p = P(m), q = rule ? rule(p) : p; return [q[0], q[1], widthFor(look.width, pen ? m.pressure || 0.05 : 0.5, pen ? look.feel ?? 0.7 : 0)] }
-  let first = at(e), last = first, shape = null, line = null, timer = 0, rest = [e.clientX, e.clientY], gone = false, moved = 0, lastXY = [e.clientX, e.clientY]; sm.add(...first); L.ctx.beginPath(); L.ctx.arc(first[0], first[1], first[2] / 2, 0, 7); L.ctx.fill()
+  let first = at(e), last = first, shape = null, grab = null, line = null, timer = 0, rest = [e.clientX, e.clientY], gone = false, moved = 0, lastXY = [e.clientX, e.clientY]; sm.add(...first); L.ctx.beginPath(); L.ctx.arc(first[0], first[1], first[2] / 2, 0, 7); L.ctx.fill()
   const holdCheck = () => { if (!hold || shape || line || moved < 30 || gone) return; const s = recognize([...sm.out, sm.end ?? last], { hold: true }); if (!s || (look.pen === 'marker' && s.kind !== 'line')) return; shape = s; shape.held = true; settle(L, [...sm.out, sm.end ?? last], s, look); navigator.vibrate?.(10) }
   const move = m => {
     if (m.pointerId !== e.pointerId || gone) return
     if (Math.hypot(m.clientX - rest[0], m.clientY - rest[1]) > 5) { rest = [m.clientX, m.clientY]; clearTimeout(timer); timer = setTimeout(holdCheck, 480) }
     moved += Math.hypot(m.clientX - lastXY[0], m.clientY - lastXY[1]); lastXY = [m.clientX, m.clientY]
-    if (shape) { // after a hold, the free end of a line still follows the pen
-      if (!/line|arrow/.test(shape.kind) || shape.kind === 'polyline' || Math.hypot(m.clientX - rest[0], m.clientY - rest[1]) > 1e9) return
-      const q = P(m), a = shape.points[0]; if (Math.hypot(q[0] - shape.points[1][0], q[1] - shape.points[1][1]) * scale < 8 && !shape.free) return; shape.free = true; let t = Math.atan2(q[1] - a[1], q[0] - a[0]), len = Math.hypot(q[0] - a[0], q[1] - a[1]); const near = Math.round(t / (Math.PI / 4)) * Math.PI / 4; if (Math.abs(t - near) < 0.05) t = near
+    if (shape) { // after a hold, moving on resizes the shape, and the free end of a line follows the pen
+      if (!/^(line|arrow)$/.test(shape.kind)) {
+        const q = P(m); grab ??= { q, base: shape }; if (!L.taken && Math.hypot(q[0] - grab.q[0], q[1] - grab.q[1]) * scale < 5) return
+        L.taken = true; shape = stretch(grab.base, grab.q, q, 8 / scale); L.wipe(L.ctx); trace(L.ctx, shapePoints(shape), look.width, look.dash); return
+      }
+      const q = P(m), a = shape.points[0]; if (Math.hypot(q[0] - shape.points[1][0], q[1] - shape.points[1][1]) * scale < 8 && !shape.free) return; shape.free = L.taken = true; let t = Math.atan2(q[1] - a[1], q[0] - a[0]), len = Math.hypot(q[0] - a[0], q[1] - a[1]); const near = Math.round(t / (Math.PI / 4)) * Math.PI / 4; if (Math.abs(t - near) < 0.05) t = near
       shape = { ...shape, points: [a, [a[0] + Math.cos(t) * len, a[1] + Math.sin(t) * len]] }; L.wipe(L.ctx); trace(L.ctx, shapePoints(shape), look.width, look.dash); return
     }
     if (m.shiftKey) { const q = P(m), t = Math.round(Math.atan2(q[1] - first[1], q[0] - first[0]) / (Math.PI / 12)) * Math.PI / 12, d = Math.hypot(q[0] - first[0], q[1] - first[1]); line = [[first[0], first[1]], [first[0] + Math.cos(t) * d, first[1] + Math.sin(t) * d]]; L.wipe(L.ctx); L.wipe(L.tctx); trace(L.ctx, line, look.width, dash); return }
@@ -52,7 +55,7 @@ export function drawStroke(e, { root, P, scale, box, look, snap, hold = true, mi
   const stop = () => { gone = true; clearTimeout(timer); live = null; root.removeEventListener('pointermove', move); root.removeEventListener('pointerup', up); root.removeEventListener('pointercancel', cancel) }
   const cancel = () => { stop(); L.el.remove() }
   const up = m => {
-    if (m.pointerId !== e.pointerId) return; stop(); const raw = sm.finish(), pts = simplify(raw, 0.05); if (pts.length === 1) pts.push([pts[0][0] + 0.02, pts[0][1], pts[0][2]])
+    if (m.pointerId !== e.pointerId) return; stop(); if (skipTap && moved < 5) return L.el.remove(); const raw = sm.finish(), pts = simplify(raw, 0.05); if (pts.length === 1) pts.push([pts[0][0] + 0.02, pts[0][1], pts[0][2]])
     if (line) { L.wipe(L.tctx); return done(line.map(p => [...p, look.width]), null, L) }
     if (!shape && snap && !rule) { shape = recognize(raw, { min }); if (shape && look.pen === 'marker' && shape.kind !== 'line') shape = null; if (shape) { const s = shape; L.busy = settle(L, raw, s, look); return done(pts, s, L) } }
     if (!shape && !dash) { L.wipe(L.tctx); pieces(L.ctx, raw.slice(-26)) } done(pts, shape, L)

@@ -6,7 +6,7 @@ export const panel = signal(null), sheet = signal(null), palette = signal(false)
 export const PT = 96 / 72 // CSS pixels per point at 100%
 
 export const tool = signal('select')
-export const style = signal({ highlight: '#ffd83d', underline: '#2f9e44', strike: '#e03131', squiggly: '#e8590c', marker: '#ffd83d', markerOpacity: 0.6, pens: [{ color: '#111111', width: 1.4 }, { color: '#1c5fd9', width: 1.4 }, { color: '#e03131', width: 2.4 }], pen: 0, feel: 0.7, steady: 0.3, snap: true, hold: true, eraser: 'part', eraserSize: 16, touch: 'scroll', bothEnds: false, gridSnap: false, grid: 14.17, shape: '#e03131', fill: null, text: '#111111', width: 2, markerWidth: 14, opacity: 1, fontSize: 12, font: 'Arial', stamp: { label: 'APPROVED', color: '#2b8a3e' }, scale: { per: 72, unit: 'in' }, dash: false })
+export const style = signal({ highlight: '#ffd83d', underline: '#2f9e44', strike: '#e03131', squiggly: '#e8590c', marker: '#ffd83d', markerOpacity: 0.6, pens: [{ color: '#111111', width: 1.4 }, { color: '#1c5fd9', width: 1.4 }, { color: '#e03131', width: 2.4 }], pen: 0, feel: 0.7, steady: 0.3, snap: true, hold: true, cursor: 'pencil', eraser: 'part', eraserSize: 16, touch: 'scroll', bothEnds: false, gridSnap: false, grid: 14.17, shape: '#e03131', fill: null, text: '#111111', width: 2, markerWidth: 14, opacity: 1, fontSize: 12, font: 'Arial', stamp: { label: 'APPROVED', color: '#2b8a3e' }, scale: { per: 72, unit: 'in' }, dash: false })
 export const setStyle = p => { style.value = { ...style.value, ...p }; host.call('settings', { style: { ...style.value, image: undefined } }) }
 
 export class Doc {

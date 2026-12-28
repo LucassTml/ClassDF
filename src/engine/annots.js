@@ -22,9 +22,11 @@ export function listAnnots(doc, i) {
   for (const s of states) { const a = list.find(x => x.id === s.replyTo); if (a) { a.status = s.state === 'None' ? null : s.state; a.statusBy = s.author } }
   return list
 }
+// Every text box gets a pointer line from MuPDF; only this intent means it is shown.
+const isCallout = o => str(o.get('IT')) === 'FreeTextCallout' && o.get('CL').isArray()
 function describe(doc, i, a, id) {
   const type = a.getType(), o = a.getObject(), da = type === 'FreeText' ? safe(() => a.getDefaultAppearance(), null) : null
-  const irt = o.get('IRT'), cl = type === 'FreeText' ? pairs(numbers(o.get('CL'))) : [], old = str(o.get('FolioStatus')), T = cl.length ? doc.page(i).getTransform() : null
+  const irt = o.get('IRT'), cl = isCallout(o) ? pairs(numbers(o.get('CL'))) : [], old = str(o.get('FolioStatus')), T = cl.length ? doc.page(i).getTransform() : null
   return {
     id, page: i, type, rect: a.getBounds(), contents: a.getContents() || '', author: a.hasAuthor() ? a.getAuthor() || '' : '',
     date: safe(() => a.getModificationDate()?.getTime(), 0) || 0, color: safe(() => { const c = a.getColor(); return c.length ? hex(c) : null }, null),
@@ -83,7 +85,7 @@ function newInk(doc, i, d) {
 const inkOf = (doc, i, id) => listAnnots(doc, i).find(a => a.id === id)
 
 // Outlines of drawn shapes as strokes, so the eraser can take a bite out of them too.
-function shapeStrokes(e) {
+export function shapeStrokes(e) {
   const w = e.width ?? 1, S = l => l.map(p => [p[0], p[1], w]); if (e.measure || e.cloudy || e.fill && !e.line || !w) return null
   if (e.type === 'Ink') return e.ink.map(triples)
   if (e.type === 'Line') { const [a, b] = e.line, out = [S([a, b])], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], h = 6 * Math.max(1, w * 0.8), head = (p, s) => S([[p[0] - s * u[0] * h - u[1] * h * 0.5, p[1] - s * u[1] * h + u[0] * h * 0.5], p, [p[0] - s * u[0] * h + u[1] * h * 0.5, p[1] - s * u[1] * h - u[0] * h * 0.5]]); if (/Arrow/.test(e.ends?.end)) out.push(head(b, 1)); if (/Arrow/.test(e.ends?.start)) out.push(head(a, -1)); return out }
@@ -241,7 +243,7 @@ export function moveAnnot(doc, i, id, from, to) {
   const P = p => [to[0] + (p[0] - from[0]) * sx, to[1] + (p[1] - from[1]) * sy]
   if (type === 'Ink') { const e = inkOf(doc, i, id), k = Math.sqrt(Math.abs(sx * sy)); return writeInk(doc, i, o, e.ink.map(s => triples(s).map(q => [...P(q), q[2] * k])), inkStyle(e)) }
   if (type === 'Line') { const l = a.getLine(); a.setLine(P(l[0]), P(l[1])) }
-  else if (type === 'FreeText' && o.get('CL').isArray()) { const tip = inkOf(doc, i, id).callout[0], r = a.getRect(); placeCallout(a, [...P([r[0], r[1]]), ...P([r[2], r[3]])], tip) }
+  else if (isCallout(o)) { const tip = inkOf(doc, i, id).callout[0], r = a.getRect(); placeCallout(a, [...P([r[0], r[1]]), ...P([r[2], r[3]])], tip) }
   else if (a.hasVertices()) a.setVertices(a.getVertices().map(P))
   else if (a.hasQuadPoints() && a.getQuadPoints().length) a.setQuadPoints(a.getQuadPoints().map(q => { const r = rectOf(q); return quad([...P([r[0], r[1]]), ...P([r[2], r[3]])]) }))
   else { const r = a.getRect(); a.setRect([...P([r[0], r[1]]), ...P([r[2], r[3]])]) }

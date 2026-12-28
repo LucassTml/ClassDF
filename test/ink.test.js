@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict'
-import { recognize } from '../src/ink/recognize.js'
+import { recognize, stretch } from '../src/ink/recognize.js'
 import { Smoother, simplify, outline, eraseStroke, strokeDistance, widthFor } from '../src/ink/stroke.js'
 // Repeatable hand-like drawing: wobble, rounded corners, overshoot, a gap where the loop should close.
 export const rng = s => () => ((s = Math.imul(s ^ (s >>> 15), 1 | s) + 0x6d2b79f5 | 0) >>> 0) / 4294967296
@@ -43,4 +43,10 @@ test('stroke: smooth, compact, erasable', () => {
   const s = new Smoother({ steady: 0.4 }); for (let k = 0; k <= 200; k++) s.add(k, 50 + Math.sin(k / 15) * 20 + (k % 2 ? 0.4 : -0.4), widthFor(3, 0.2 + k / 300, 0.8)); const raw = s.finish(), p = simplify(raw)
   assert.ok(p.length < raw.length / 2, `${raw.length} → ${p.length}`); assert.ok(p.at(-1)[2] > p[0][2] * 1.5); for (const q of raw) assert.ok(strokeDistance(p, q[0], q[1]) < 0.1)
   assert.ok(outline(p).length >= 1); const cut = eraseStroke(p, [[100, 0], [100, 100]], 6); assert.equal(cut.length, 2); assert.equal(eraseStroke(p, [[400, 0]], 6), null)
+})
+test('a held shape resizes from where the pen rests', () => {
+  const near = (a, b) => a.forEach((v, k) => assert.ok(Math.abs(v - b[k]) < 0.01, `${a} ≠ ${b}`)), sq = { kind: 'rect', square: true, rect: [100, 100, 200, 200] }, box = { kind: 'rect', rect: [100, 100, 300, 200] }, o = { kind: 'ellipse', circle: true, rect: [100, 100, 200, 200] }
+  near(stretch(sq, [200, 200], [230, 250]).rect, [100, 100, 250, 250]); near(stretch(sq, [100, 100], [100, 60]).rect, [60, 60, 200, 200]); near(stretch(box, [300, 200], [350, 180]).rect, [100, 100, 350, 180])
+  near(stretch(o, [150, 100], [150, 60]).rect, [80, 60, 220, 200]); near(stretch(o, [150, 200], [150, 180]).rect, [110, 100, 190, 180]); const r = stretch(o, [200, 150], [200, 190]).rect; assert.ok(r[2] - r[0] > 135); near([r[2] - r[0]], [r[3] - r[1]])
+  const t = stretch({ kind: 'polygon', points: [[150, 100], [200, 200], [100, 200]] }, [150, 100], [150, 50]); near(t.points[0], [150, 50]); near(t.points[1], [200, 200]); const tiny = stretch(sq, [200, 200], [-900, -900]).rect; assert.ok(tiny[2] - tiny[0] >= 8)
 })
