@@ -63,12 +63,13 @@ export class Doc {
   constructor(id, pdf, name) {
     this.id = id; this.pdf = pdf; this.name = name; this.rev = 0; this.savedRev = 0; this.fontsAdded = false
     this.pages = new LRU(12); this.lists = new LRU(6); this.texts = new LRU(24); this.fontRefs = new Map(); this.password = undefined
-    this.hist = []; this.ahead = []; this.annots = new Map(); this.touched = new Set()
+    this.hist = []; this.ahead = []; this.annots = new Map(); this.touched = new Set(); this.lifted = new Set()
     pdf.enableJournal()
     // Opening may have repaired the file; that baseline is not a user edit.
   }
   get count() { return this.pdf.countPages() }
-  page(i) { return this.pages.get(i) ?? this.pages.set(i, this.pdf.loadPage(i)) }
+  // Covers that were tapped away stay away while the file is open, even when the page is loaded again.
+  page(i) { const had = this.pages.get(i); if (had) return had; const p = this.pages.set(i, this.pdf.loadPage(i)); if (this.lifted.size) for (const a of p.getAnnotations()) if (this.lifted.has(a.getObject().asIndirect())) a.setHiddenForEditing(true); return p }
   list(i) { return this.lists.get(i) ?? this.lists.set(i, this.page(i).toDisplayList(true)) }
   invalidate(i, keepText) {
     if (i == null) { this.texts.clear(); this.lists.clear(); this.pages.clear() }

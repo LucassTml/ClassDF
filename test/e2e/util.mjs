@@ -8,7 +8,8 @@ export async function suite(name, fn) {
   // Samples are always opened as throwaway copies, so no test can save over the originals.
   let copies = 0; const own = p => { if (path.dirname(p) !== path.dirname(fixture('x'))) return p; const d = path.join(tmp, 'copy' + copies++); fs.mkdirSync(d); fs.copyFileSync(p, path.join(d, path.basename(p))); return path.join(d, path.basename(p)) }
   a.saveAs = async (kind, to) => { await a.queue('save', to); await a.key('S', 10); await a.until(`!!document.querySelector('.formats')`); await a.ev(`[...document.querySelectorAll('.formats button')].find(b=>b.querySelector('b').firstChild.data===${JSON.stringify(kind)}).click()`) }
-  a.open = async (...f) => { f = f.map(own); const n = await a.ev('classdf.docs.value.length'); await a.queue('open', f); await a.key('o', 2); await a.until(`classdf.docs.value.length>=${n + f.length}`, 'documents to open', 12000); await a.ready(); await a.key('2', 2); await sleep(350) }
+  a.open = async (...f) => { f = f.map(own); const n = await a.ev('classdf.docs.value.length'); await a.queue('open', f); await a.key('o', 2); for (const x of f) if (/\.(md|docx)$/i.test(x)) { await a.text('As a PDF'); await sleep(300) } await a.until(`classdf.docs.value.length>=${n + f.length}`, 'documents to open', 12000); await a.ready(); await a.key('2', 2); await sleep(350) }
+  // Documents that can be edited ask first; tests of the PDF side answer "As a PDF".
   a.ready = async () => { await a.until(`!!document.querySelector('.page canvas[data-key]')`, 'page render'); await sleep(350) }
   a.tool = async t => { await a.key('Escape'); await a.key('k', 2); await sleep(120); await a.type(t); await sleep(120); await a.key('Enter'); await sleep(420) }
   a.do = (m, args = {}) => a.ev(`classdf.engine(${JSON.stringify(m)},{doc:classdf.active.value.id,...${JSON.stringify(args)}}).then(r=>r instanceof Uint8Array?r.length:r)`)

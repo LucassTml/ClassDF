@@ -7,7 +7,7 @@ export const panel = signal(null), sheet = signal(null), palette = signal(false)
 export const PT = 96 / 72 // CSS pixels per point at 100%
 
 export const tool = signal('select')
-export const style = signal({ highlight: '#ffd83d', underline: '#2f9e44', strike: '#e03131', squiggly: '#e8590c', marker: '#ffd83d', markerOpacity: 0.6, pens: [{ color: '#111111', width: 1.4 }, { color: '#1c5fd9', width: 1.4 }, { color: '#e03131', width: 2.4 }], pen: 0, feel: 0.7, steady: 0.3, snap: true, snapMode: 'all', hold: true, scratch: true, laser: { by: 'time', secs: 3, keep: 3, color: '#ff2b2b', width: 3.5 }, extra: 's:cube', cursor: 'pencil', eraser: 'part', eraserSize: 16, touch: 'scroll', bothEnds: false, gridSnap: false, grid: 14.17, shape: '#e03131', fill: null, text: '#111111', width: 2, markerWidth: 14, opacity: 1, fontSize: 12, font: 'Arial', stamp: { label: 'APPROVED', color: '#2b8a3e' }, scale: scaleOf('cm'), dash: 'solid' })
+export const style = signal({ highlight: '#ffd83d', underline: '#2f9e44', strike: '#e03131', squiggly: '#e8590c', marker: '#ffd83d', markerOpacity: 0.6, pens: [{ color: '#111111', width: 1.4 }, { color: '#1c5fd9', width: 1.4 }, { color: '#e03131', width: 2.4 }], pen: 0, feel: 0.7, steady: 0.3, snap: true, snapMode: 'all', hold: true, scratch: true, laser: { by: 'time', secs: 3, keep: 3, color: '#ff2b2b', width: 3.5 }, extra: 's:cube', cover: '#ffd83d', cursor: 'pencil', eraser: 'part', eraserSize: 16, touch: 'scroll', bothEnds: false, gridSnap: false, grid: 14.17, shape: '#e03131', fill: null, text: '#111111', width: 2, markerWidth: 14, opacity: 1, fontSize: 12, font: 'Arial', stamp: { label: 'APPROVED', color: '#2b8a3e' }, scale: scaleOf('cm'), dash: 'solid' })
 export const setStyle = p => { style.value = { ...style.value, ...p }; host.call('settings', { style: { ...style.value, image: undefined } }) }
 
 export class Doc {
@@ -70,6 +70,7 @@ export async function working(label, fn) {
   try { return await fn(p => { b.p.value = p }, b) } finally { clearTimeout(t); if (busy.value === b) busy.value = null }
 }
 export const ask = props => new Promise(done => { modal.value = { ...props, done: v => { modal.value = null; done(v) } } })
+export const beside = signal(null) // {doc, link}: the document shown next to the one being worked on
 export const dark = computed(() => { const t = settings.value.theme; return t === 'dark' || (t !== 'light' && systemDark.value) })
 const mq = matchMedia('(prefers-color-scheme: dark)'), systemDark = signal(mq.matches); mq.onchange = () => { systemDark.value = mq.matches }
 export function setSettings(p) { settings.value = { ...settings.value, ...p }; host.call('settings', p) }

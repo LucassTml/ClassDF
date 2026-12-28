@@ -47,7 +47,7 @@ export const penButton = e => e.pointerType !== 'pen' ? null : e.button === 5 ||
 
 /* ---------- running ---------- */
 // Tools in the "All tools" list that are the same thing as a command with another name.
-export const ALIAS = { pen: 'ink', numbermark: 'number', inserttext: 'insert', filemark: 'file', measure: 'distance', stamps: 'stamp', shapes: 'rect', comments: 'p:comments', signature: '!signature', certify: '!certify', addimage: '!addimage', moreshapes: '!moreshapes', calc: 'p:calc' }
+export const ALIAS = { pen: 'ink', numbermark: 'number', inserttext: 'insert', filemark: 'file', measure: 'distance', stamps: 'stamp', shapes: 'rect', comments: 'p:comments', signature: '!signature', certify: '!certify', addimage: '!addimage', moreshapes: '!moreshapes', calc: 'p:calc', ai: 'p:ai', ruler: '!ruler', plot: '!plot', equation: '!equation', stats: '!stats', protractor: '!protractor', compass: '!compass', coveranswers: 'cover', ocrarea: 'ocr' }
 export const commandOf = id => commands.has(ALIAS[id] ?? id) ? ALIAS[id] ?? id : 'run:' + id
 export function runCommand(id) { const c = commands.get(id), d = active.value; if (!c || (!d && !c.any) || (c.read && view.value !== 'read')) return false; Promise.resolve(c.run(d)).catch(fail); return true }
 // Returns true when a shortcut handled the event.

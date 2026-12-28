@@ -99,6 +99,9 @@ export const api = {
   // Scribbling over marks rubs them out. Undoing once brings them back with the scribble, in case it was meant as a drawing.
   scratch({ doc, page, ink }) { const d = D(doc), h = A.scratchHits(d, page, ink.ink[0]), was = h && boxOf(d, page, h.list.map(x => x.e.id)), id = d.op('Draw', [page], () => A.addAnnot(d, page, ink), { light: true, ink: true }); if (h) d.op('Scratch out', [page], () => { A.deleteAnnot(d, page, id); A.scratch(d, page, h) }, { light: true, ink: true }); return d.state({ changed: [page], result: h ? { gone: h.list.length } : { id }, ink: true, patch: was ?? boxOf(d, page, [id]) }) },
   updateAnnot: patched(note('Edit annotation', (d, a) => { for (const id of a.ids ?? [a.id]) A.updateAnnot(d, a.page, id, a.props) })),
+  setArt: patched(note('Change drawing', (d, a) => A.setArt(d, a.page, a.id, a))),
+  // Tap a cover to see the answer. This only changes what is on screen, never the file.
+  lift({ doc, page, ids, up }) { const d = D(doc), l = A.listAnnots(d, page).filter(a => a.cover && (!ids || ids.includes(a.id))); for (const a of l) { up ? d.lifted.add(a.id) : d.lifted.delete(a.id); d.annots.delete(a.id) } d.invalidate(page, true); return d.state({ changed: [page], ink: true, patch: l.reduce((b, a) => C.union(b, a.rect), null) ?? undefined, result: l.length }) },
   setStatus: note('Set status', (d, a) => A.setStatus(d, a.page, a.id, a.status, a.author)),
   moveAnnot: patched(note('Move annotation', (d, a) => { for (const id of a.ids ?? [a.id]) A.moveAnnot(d, a.page, id, a.from, a.to) })),
   moveAnnots: note('Arrange', (d, a) => { for (const x of a.items) A.moveAnnot(d, a.page, x.id, x.from, x.to) }),
@@ -125,7 +128,6 @@ export const api = {
   finalPdf: ({ doc }) => { const p = D(doc).clone(); p.bake(true, true); return C.bytesOf(p.saveToBuffer(C.SAVE)) },
   xoppInfo: async ({ bytes }) => XO.xoppPdf(await XO.readXopp(bytes)), fromXopp: async ({ bytes, base }) => XO.fromXopp(await XO.readXopp(bytes), base),
   annotImage: ({ doc, page, id, ids, scale }) => A.annotImage(D(doc), page, ids ?? [id], scale),
-  hideAnnot({ doc, page, id, hidden }) { const d = D(doc); A.findAnnot(d, page, id).setHiddenForEditing(hidden); d.lists.delete(page) },
   addLink: mut('Add link', one, (d, a) => A.addLink(d, a.page, a.rect, a)),
   editLink: mut('Edit link', one, (d, a) => A.editLink(d, a.page, a.index, a)),
   flatten: mut('Flatten', null, (d, a) => { d.pdf.bake(a.annots !== false, a.fields !== false) }),

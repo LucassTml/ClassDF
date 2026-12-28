@@ -23,6 +23,7 @@ export async function asPdf(f) {
 
 export async function openFile(f, { quiet } = {}) {
   const there = f.path && docs.value.find(d => d.path.value === f.path); if (there) return activate(there)
+  if (!f.as && /\.(docx|md|markdown)$/i.test(f.name)) { const r = await ask({ kind: 'confirm', title: `Open “${f.name}” to edit, or as a PDF?`, text: 'As a PDF you can draw on it, comment and sign. To change the text, edit it.', ok: 'Edit', other: 'As a PDF' }); if (!r) return; if (r === true) return void await (await import('./write/notes.js')).openNote(f) }
   const isPdf = PDF.test(f.name)
   return working(isPdf ? 'Opening' : 'Converting to PDF', async () => {
     let bytes = isPdf ? f.bytes : await asPdf(f), password, info
