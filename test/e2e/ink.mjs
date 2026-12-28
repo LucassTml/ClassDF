@@ -1,7 +1,7 @@
 import { suite, sleep } from './util.mjs'
 const jit = (x, y, k, p = 0.5) => [x + Math.sin(k * 1.7) * 1.3, y + Math.cos(k * 2.3) * 1.3, p], path = (v, n = 20) => [...v.slice(1).flatMap((b, i) => Array.from({ length: n }, (_, k) => jit(v[i][0] + (b[0] - v[i][0]) * k / n, v[i][1] + (b[1] - v[i][1]) * k / n, k))), [...v.at(-1), 0.5]]
 suite('ink', async (a, step) => {
-  await a.click('.quick button:first-child'); await sleep(300); await a.submit(); await a.ready(); await a.key('2', 2); await sleep(350)
+  await a.click('.quick button:nth-child(3)'); await sleep(300); await a.submit(); await a.ready(); await a.key('2', 2); await sleep(350)
   const list = async (p = 0) => (await a.layer(p)).annots, wetGone = () => a.until(`!document.querySelector('.wet-wrap')`, 'live ink to hand over')
   await step('pressure becomes width', async () => { await a.penPt(0, Array.from({ length: 60 }, (_, k) => [60 + k * 5, 120 + Math.sin(k / 6) * 15, 0.05 + k / 65])); await wetGone(); const l = await a.layer(0), w = Object.values(l.ink.data).filter((_, k) => k % 3 === 2); a.eq(l.annots[0].type, 'Ink'); a.ok(w.at(-1) > w[0] * 2.5, `${w[0]} → ${w.at(-1)}`) })
   await step('a mouse draws an even line', async () => { await a.penPt(0, Array.from({ length: 50 }, (_, k) => [60 + k * 5, 170 + Math.sin(k / 3) * 12, 0.5]), { type: 'mouse' }); const l = await a.layer(0), w = Object.values(l.ink.data).slice(l.ink.at[4]).filter((_, k) => k % 3 === 2); a.ok(Math.max(...w) - Math.min(...w) < 0.05) })

@@ -3,14 +3,14 @@
 import { Smoother, simplify, nib, grain } from '../ink/stroke.js'
 import { recognize, resample, shapePoints, stretch } from '../ink/recognize.js'
 
-const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches
+const still = () => !!document.documentElement.dataset.light || matchMedia('(prefers-reduced-motion: reduce)').matches
 export let live = null // the stroke being drawn, so a second finger or Escape can cancel it
 
 // Screen-sized canvases are expensive to make, so a pair is used again for the next stroke.
 const spare = []
 function sheet(w, h) { const k = spare.findIndex(c => c.width === w && c.height === h), c = k >= 0 ? spare.splice(k, 1)[0] : document.createElement('canvas'); if (k < 0) { c.width = w; c.height = h } return c }
 function layer(root, scale, box, look) {
-  const v = root.closest('.viewer').getBoundingClientRect(), r = root.getBoundingClientRect(), dpr = devicePixelRatio || 1
+  const v = root.closest('.viewer').getBoundingClientRect(), r = root.getBoundingClientRect(), dpr = document.documentElement.dataset.light ? 1 : devicePixelRatio || 1
   const x0 = Math.floor(Math.max(0, v.left - r.left)), y0 = Math.floor(Math.max(0, v.top - r.top)), w = Math.ceil(Math.min(box.w, v.right - r.left) - x0), h = Math.ceil(Math.min(box.h, v.bottom - r.top) - y0), over = root.querySelector('.over')
   const make = () => { const c = sheet(Math.max(1, Math.round(w * dpr)), Math.max(1, Math.round(h * dpr))); c.className = 'wet'; Object.assign(c.style, { left: x0 + 'px', top: y0 + 'px', width: w + 'px', height: h + 'px' }); const x = c.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height); x.setTransform(scale * dpr, 0, 0, scale * dpr, -x0 * dpr, -y0 * dpr); x.lineCap = x.lineJoin = 'round'; x.strokeStyle = x.fillStyle = look.color; return [c, x] }
   const el = document.createElement('div'); el.className = 'wet-wrap'; if (look.pen === 'marker') el.style.mixBlendMode = 'multiply'; el.style.opacity = look.opacity ?? 1

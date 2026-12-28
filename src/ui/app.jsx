@@ -63,7 +63,7 @@ addEventListener('keydown', e => {
 
 const start = guard(async () => {
   settings.value = await host.call('settings'); if (settings.value.style) style.value = { ...style.value, ...settings.value.style }; if (!settings.value.units) { setSettings({ units: 'cm' }); const s = style.value.scale; if (s.unit === 'in' && s.per === 72) setStyle({ scale: scaleOf('cm') }) } if (settings.value.style?.penButton && !settings.value.pen) setSettings({ pen: { side: { draw: settings.value.style.penButton, tap: '' } } }); host.call('caps').then(c => { caps.value = c })
-  effect(() => { const k = dark.value; document.documentElement.dataset.theme = k ? 'dark' : 'light'; host.call('theme', settings.value.theme === 'dark' ? true : settings.value.theme === 'light' ? false : null); host.call('overlay', { color: '#00000000', symbolColor: k ? '#e8e9ea' : '#1b1c1d', height: 44 }) })
+  effect(() => { const k = dark.value; document.documentElement.dataset.theme = k ? 'dark' : 'light'; settings.value.light ? document.documentElement.dataset.light = '1' : delete document.documentElement.dataset.light; host.call('theme', settings.value.theme === 'dark' ? true : settings.value.theme === 'light' ? false : null); host.call('overlay', { color: '#00000000', symbolColor: k ? '#e8e9ea' : '#1b1c1d', height: 44 }) })
   effect(() => { const x = active.value ?? note.value; host.call('title', x ? `${x.name.value} – ClassDF` : 'ClassDF') })
   render(<App />, document.getElementById('root')); host.on('open', openPaths); host.on('close', async () => { for (const n of [...notes.value]) if (!await closeNote(n)) return; closeAll() }); const files = await host.call('ready'); await offerRecovery(); restoreDrafts(); await openPaths(files); await afterStart()
 })

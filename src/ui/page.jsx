@@ -1,7 +1,7 @@
 import { useRef, useEffect, useState } from 'preact/hooks'
 import { signal } from '@preact/signals'
 import { engine, host } from './engine.js'
-import { tool, style, setStyle, guard, fail, toast, author, ask, active, speaking, sheet, view, settings, units } from './state.js'
+import { tool, style, setStyle, guard, fail, toast, author, ask, active, speaking, sheet, view, settings, units, light } from './state.js'
 import { ordered, rects, markSelection, selectedText, jump, saveBytes } from './actions.js'
 import { Btn, Icon, Swatches, Slider, clamp, cx } from './ui.jsx'
 import { TextEditor, EditLayer } from './edit.jsx'
@@ -33,8 +33,8 @@ export const penLook = (st, marker) => marker ? { pen: 'marker', color: st.marke
 // A broken line keeps one width: its pattern would be lost in a line that swells.
 function inkPen(st) { const p = st.pens[st.pen] ?? st.pens[0], dash = dashFor(p.dash, p.width), kind = dash ? 'ball' : p.kind || 'pen'; return { ...p, kind, dash, opacity: st.opacity * (kind === 'pencil' ? 0.78 : 1), feel: st.feel, steady: st.steady } }
 // Pictures of pages that just scrolled away, for instant scroll-back. A page on screen is never kept twice.
-const CAP = 3e6, KEEP = 30e6, cache = new Map()
-function remember(k, b, s) { cache.get(k)?.b.close(); cache.delete(k); cache.set(k, { b, s }); let sum = 0; for (const [q, v] of [...cache].reverse()) { sum += v.b.width * v.b.height * 4; if (sum > KEEP) { v.b.close(); cache.delete(q) } } }
+const CAP = () => light() ? 1.6e6 : 3e6, KEEP = () => light() ? 8e6 : 30e6, cache = new Map()
+function remember(k, b, s) { cache.get(k)?.b.close(); cache.delete(k); cache.set(k, { b, s }); let sum = 0; for (const [q, v] of [...cache].reverse()) { sum += v.b.width * v.b.height * 4; if (sum > KEEP()) { v.b.close(); cache.delete(q) } } }
 const give = k => { const v = cache.get(k); cache.delete(k); return v }
 // Where to draw again when only marks changed since `c` was drawn: pixels at scale s, or null for all of it.
 function changedPart(d, i, c, ver, s) {
@@ -63,7 +63,7 @@ export function Page({ d, i, box, scale, near, vp }) {
 
   const wets = useRef([]), seen = useRef({ raster: -1, hd: -1 }), sharp = useRef(false), many = d.picked.value?.kind === 'annots' && d.picked.value.page === i ? d.picked.value.ids : null
   // Draw the page. Zooming stretches the old bitmap first, then sharpens once motion settles.
-  const dpr = devicePixelRatio || 1, want = scale * dpr, area = (box.w * dpr) * (box.h * dpr), rs = area > CAP ? want * Math.sqrt(CAP / area) : want; sharp.current = rs < want - 0.001
+  const dpr = devicePixelRatio || 1, want = scale * dpr, area = (box.w * dpr) * (box.h * dpr), rs = area > CAP() ? want * Math.sqrt(CAP() / area) : want; sharp.current = rs < want - 0.001
   useEffect(() => {
     const ac = new AbortController(), key = `${d.id}:${i}:${ver}`, c = cv.current, had = give(key)
     const paint = (b, s) => { seen.current.raster = ver; c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); b.close(); c.dataset.key = key; c.shown = { d, ver, s }; setFresh(false) }

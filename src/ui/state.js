@@ -71,6 +71,8 @@ export async function working(label, fn) {
 }
 export const ask = props => new Promise(done => { modal.value = { ...props, done: v => { modal.value = null; done(v) } } })
 export const beside = signal(null) // {doc, link}: the document shown next to the one being worked on
+// Save power: no animations, simpler drawing while the pen is down, smaller pictures kept in memory.
+export const light = () => !!settings.value.light
 export const dark = computed(() => { const t = settings.value.theme; return t === 'dark' || (t !== 'light' && systemDark.value) })
 const mq = matchMedia('(prefers-color-scheme: dark)'), systemDark = signal(mq.matches); mq.onchange = () => { systemDark.value = mq.matches }
 export function setSettings(p) { settings.value = { ...settings.value, ...p }; host.call('settings', p) }
