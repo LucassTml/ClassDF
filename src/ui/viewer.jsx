@@ -1,11 +1,12 @@
 import { useRef, useEffect, useLayoutEffect, useMemo, useState } from 'preact/hooks'
-import { active, tool, PT, settings, view, setSettings } from './state.js'
+import { active, tool, PT, settings, view, setSettings, isDark } from './state.js'
 import { clamp } from './ui.jsx'
 import { Page } from './page.jsx'
 import { live } from './wet.js'
 import { style, guard } from './state.js'
 import { Icon } from './ui.jsx'
 import { startPan } from './hits.js'
+import { isShape } from './pickers.jsx'
 
 const GAP = 18, PAD = 28, BOTTOM = 120
 export const ZMIN = 0.1, ZMAX = 12
@@ -66,7 +67,7 @@ export function Viewer({ d }) {
   // Fingers scroll and pinch; while a pen is writing, a resting palm is ignored.
   useEffect(() => {
     const el = ref.current, on = new Map(); let mode = null, start = null, vel = [0, 0], raf = 0, lastT = 0, moved = 0, pen = 0
-    const draws = () => style.value.touch === 'draw' && /^(ink|marker|eraser|lasso|line|arrow|rect|ellipse|triangle|diamond|axes|cloud)$/.test(tool.value)
+    const draws = () => style.value.touch === 'draw' && (/^(ink|marker|laser|eraser|lasso)$/.test(tool.value) || isShape(tool.value) && !/^(polygon|polyline|curve)$/.test(tool.value))
     const down = e => {
       if (e.pointerType === 'pen') { pen = Date.now(); return } if (e.pointerType !== 'touch') return; if (live?.type === 'pen' || Date.now() - pen < 350) { e.stopPropagation(); return }
       if (e.target.closest('.no-page, button, input, textarea, select') && !on.size) return
@@ -88,7 +89,7 @@ export function Viewer({ d }) {
     return () => { el.removeEventListener('pointerdown', down, true); removeEventListener('pointermove', move, true); removeEventListener('pointerup', up, true); removeEventListener('pointercancel', up, true); cancelAnimationFrame(raf) }
   }, [d])
   const from = vp.top - vp.h * 0.8, noting = /^(ink|marker|eraser|lasso|space)$/.test(tool.value), end = L.box.at(-1), room = noting ? 90 : 0, to = vp.top + vp.h * 1.8
-  return <div class="viewer" ref={ref} data-tool={tool.value} data-tint={settings.value.tint || 'none'} tabIndex={0} onPointerDown={pan} aria-label={d.name.value}>
+  return <div class="viewer" ref={ref} data-tool={tool.value} data-tint={settings.value.tint === 'custom' ? isDark(settings.value.tintColor) ? 'custom-dark' : 'custom' : settings.value.tint || 'none'} style={{ '--page': settings.value.tintColor || '#fff8e6' }} tabIndex={0} onPointerDown={pan} aria-label={d.name.value}>
     <div class="sheet-space" style={{ width: L.W, height: L.H + room }}>
       {L.box.map((b, i) => b.y + b.h > from && b.y < to ? <Page key={i} d={d} i={i} box={b} scale={scale} vp={vp} near={b.y + b.h > vp.top - 40 && b.y < vp.top + vp.h + 40} /> : null)}
       {noting && end && <button type="button" class="add-page" style={{ left: end.x + end.w / 2, top: end.y + end.h + 16 }} onClick={guard(async () => { const n = await d.do('addPage', { after: pages.length - 1 }); d.goto.value = { page: n, n: Math.random() } })}><Icon name="addpage" size={16} /><span>Add page</span></button>}

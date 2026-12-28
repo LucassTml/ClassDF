@@ -1,7 +1,7 @@
 # Builds an installable Arch package from the Linux build of ClassDF.
 # Usage: put classdf-<version>-linux-x64.tar.gz in this folder, then run: makepkg -si
 pkgname=classdf
-pkgver=2.2.0
+pkgver=2.3.0
 pkgrel=1
 pkgdesc="Offline PDF studio: write with a pen, edit, comment, OCR, convert, sign and protect"
 arch=('x86_64')

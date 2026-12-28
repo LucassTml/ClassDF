@@ -1,7 +1,7 @@
 // Shortcuts as data. Commands register here with default keys; the user's own choices live in settings
 // as {command: [combo, …]}, so an empty list means "no shortcut".
 import { signal } from '@preact/signals'
-import { settings, setSettings, active, view, fail } from './state.js'
+import { settings, setSettings, style, active, view, fail } from './state.js'
 
 export const commands = new Map() // id → {id, title, group, keys, run, read, typing, any}
 export const register = list => list.forEach(c => commands.set(c.id, { keys: [], ...c }))
@@ -37,7 +37,7 @@ export const FIXED = /^(Shift\+)?(Esc|Enter|Tab|Backspace|Del|Space|Up|Down|Left
 
 /* ---------- pen buttons ---------- */
 export const PEN_BUTTONS = [['side', 'Side button', 'The button under your finger.'], ['side2', 'Second side button', 'Only on pens with two.'], ['tail', 'Eraser end', 'The other end of the pen, if it has one.']]
-export const PEN_DRAW = [['eraser', 'Erase'], ['lasso', 'Lasso select'], ['marker', 'Highlight'], ['ink:0', 'Write with pen 1'], ['ink:1', 'Write with pen 2'], ['ink:2', 'Write with pen 3'], ['hand', 'Move the page'], ['space', 'Make space'], ['none', 'Do nothing']]
+export const PEN_DRAW = () => [['eraser', 'Erase'], ['lasso', 'Lasso select'], ['marker', 'Highlight'], ...style.value.pens.map((_, k) => ['ink:' + k, `Write with pen ${k + 1}`]), ['laser', 'Red light'], ['hand', 'Move the page'], ['space', 'Make space'], ['none', 'Do nothing']]
 const PEN = { side: { draw: 'eraser', tap: '' }, side2: { draw: 'lasso', tap: 'undo' }, tail: { draw: 'eraser', tap: '' } }
 export const penOf = b => ({ ...PEN[b], ...settings.value.pen?.[b] })
 export const setPen = (b, p) => setSettings({ pen: { ...settings.value.pen, [b]: { ...penOf(b), ...p } } })
@@ -47,7 +47,7 @@ export const penButton = e => e.pointerType !== 'pen' ? null : e.button === 5 ||
 
 /* ---------- running ---------- */
 // Tools in the "All tools" list that are the same thing as a command with another name.
-export const ALIAS = { pen: 'ink', numbermark: 'number', inserttext: 'insert', filemark: 'file', measure: 'distance', stamps: 'stamp', shapes: 'rect', comments: 'p:comments', signature: '!signature', certify: '!certify', addimage: '!addimage' }
+export const ALIAS = { pen: 'ink', numbermark: 'number', inserttext: 'insert', filemark: 'file', measure: 'distance', stamps: 'stamp', shapes: 'rect', comments: 'p:comments', signature: '!signature', certify: '!certify', addimage: '!addimage', moreshapes: '!moreshapes', calc: 'p:calc' }
 export const commandOf = id => commands.has(ALIAS[id] ?? id) ? ALIAS[id] ?? id : 'run:' + id
 export function runCommand(id) { const c = commands.get(id), d = active.value; if (!c || (!d && !c.any) || (c.read && view.value !== 'read')) return false; Promise.resolve(c.run(d)).catch(fail); return true }
 // Returns true when a shortcut handled the event.

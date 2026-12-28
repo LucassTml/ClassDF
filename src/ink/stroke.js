@@ -10,6 +10,19 @@ export function widthFor(base, pressure, feel) {
 // Pens without pressure (a mouse or finger) can still vary with speed, like a real nib.
 export const speedPressure = v => Math.max(0.2, Math.min(0.75, 0.72 - v * 0.42))
 
+/* Kinds of pen. All of them come down to a width at each point, so any stroke can be erased, moved and saved the same way. */
+export const PENS = [['pen', 'Pressure pen', 'Follows how hard you press'], ['ball', 'Ballpoint', 'Always the same width'], ['fountain', 'Fountain pen', 'Thinner when you write fast, also with a mouse'], ['calligraphy', 'Calligraphy', 'Slanted nib: thick one way, thin the other'], ['brush', 'Brush', 'From a hairline to very wide'], ['pencil', 'Pencil', 'Grainy, a little see-through']]
+// pressure: 0–1, or null for a mouse or finger. speed: screen pixels per millisecond. dir: heading in radians.
+export function nib(kind, base, { pressure = null, feel = 0.7, speed = 0, dir = null } = {}) {
+  if (kind === 'ball') return base
+  if (kind === 'fountain') { const v = speedPressure(speed); return widthFor(base, pressure === null ? v : pressure * 0.55 + v * 0.45, Math.max(0.55, feel)) }
+  if (kind === 'calligraphy') return base * 1.7 * (0.2 + 0.8 * Math.abs(Math.sin((dir ?? 0) + Math.PI / 4))) * (pressure === null ? 1 : widthFor(1, pressure, feel * 0.35))
+  if (kind === 'brush') { const p = pressure ?? speedPressure(speed); return base * Math.max(0.15, 3.4 * Math.pow(p, 1.4)) }
+  return pressure === null ? base : widthFor(base, pressure, kind === 'pencil' ? feel * 0.6 : feel)
+}
+// Pencil grain: depends only on the place on the page, so redrawing a stroke never changes it.
+export const grain = p => { const s = Math.sin(Math.round(p[0] * 2) * 12.9898 + Math.round(p[1] * 2) * 78.233) * 43758.5453; return [p[0], p[1], p[2] * (0.62 + 0.6 * (s - Math.floor(s)))] }
+
 /* Turns raw pointer samples into a smooth line as they arrive.
    `add` returns the new, final pieces; `tip` is the short provisional end that will be redrawn. */
 export class Smoother {
@@ -87,9 +100,13 @@ export function strokeDistance(pts, x, y) {
 // Cut everything within `radius` of the eraser's path out of a stroke. Returns null when it was not touched.
 export function eraseStroke(pts, path, radius) {
   const near = (x, y) => { for (let k = 0; k < Math.max(1, path.length - 1); k++) { const a = path[k], b = path[k + 1] ?? a, dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / L)) : 0; if (Math.hypot(x - a[0] - dx * t, y - a[1] - dy * t) < radius) return true } return false }
-  const dense = [pts[0]]; for (let k = 1; k < pts.length; k++) { const a = pts[k - 1], b = pts[k], n = Math.min(400, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / Math.max(0.6, radius / 4))); for (let j = 1; j <= n; j++) dense.push([a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n, (a[2] ?? 1) + ((b[2] ?? 1) - (a[2] ?? 1)) * j / n]) }
+  return cutStroke(pts, near, Math.max(0.6, radius / 4))
+}
+// Remove the points where `gone` is true, giving the pieces that are left.
+export function cutStroke(pts, gone, step = 1) {
+  const dense = [pts[0]]; for (let k = 1; k < pts.length; k++) { const a = pts[k - 1], b = pts[k], n = Math.min(400, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step)); for (let j = 1; j <= n; j++) dense.push([a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n, (a[2] ?? 1) + ((b[2] ?? 1) - (a[2] ?? 1)) * j / n]) }
   const out = []; let cur = [], cut = false
-  for (const p of dense) { if (near(p[0], p[1])) { cut = true; if (cur.length > 1) out.push(cur); cur = [] } else cur.push(p) }
+  for (const p of dense) { if (gone(p[0], p[1])) { cut = true; if (cur.length > 1) out.push(cur); cur = [] } else cur.push(p) }
   if (!cut) return null; if (cur.length > 1) out.push(cur)
   return out.map(s => simplify(s))
 }

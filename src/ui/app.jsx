@@ -2,7 +2,7 @@ import { render, options } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import { effect } from '@preact/signals'
 import { host, engine } from './engine.js'
-import { docs, active, tool, view, panel, sheet, settings, setSettings, dark, style, caps, guard, menu, modal } from './state.js'
+import { docs, active, tool, view, panel, sheet, settings, setSettings, dark, style, setStyle, caps, guard, menu, modal } from './state.js'
 import { openFile, openPaths, closeAll, offerRecovery } from './actions.js'
 import { TitleBar, Rail, Dock, ZoomPill, Menu, Toasts, Busy, Reader, Palette, Home, Compare, Present } from './chrome.jsx'
 import { Viewer, viewport } from './viewer.jsx'
@@ -17,6 +17,7 @@ import { dispatch, editing } from './keys.js'
 import './commands.jsx'
 import { Shortcuts } from './shortcuts.jsx'
 import { live } from './wet.js'
+import { scaleOf } from '../ink/units.js'
 import { afterStart } from './updates.js'
 
 // Numbers in style objects are pixels, except for unitless properties.
@@ -54,10 +55,10 @@ addEventListener('keydown', e => {
   addEventListener('pointerover', e => { const el = e.target.closest?.('[data-tip]'); if (!el || e.pointerType === 'touch') return hide(); if (tip?.owner === el) return; hide(); timer = setTimeout(() => { if (!el.isConnected) return; const [t, k] = el.dataset.tip.split('  '), r = el.getBoundingClientRect(); tip = document.createElement('div'); tip.owner = el; tip.className = 'tooltip'; tip.append(t); if (k) { const b = document.createElement('kbd'); b.textContent = k; tip.append(b) } (el.closest('dialog') || document.body).append(tip); const w = tip.offsetWidth, h = tip.offsetHeight, rail = el.closest('.rail'), x = rail ? r.right + 8 : r.left + r.width / 2 - w / 2, y = rail ? r.top + r.height / 2 - h / 2 : r.top - h - 8 < 4 ? r.bottom + 8 : r.top - h - 8; tip.style.left = Math.max(6, Math.min(innerWidth - w - 6, x)) + 'px'; tip.style.top = y + 'px' }, Date.now() - warm < 300 ? 0 : 450) }); addEventListener('pointerdown', hide, true); addEventListener('keydown', hide, true); addEventListener('scroll', hide, true) }
 
 const start = guard(async () => {
-  settings.value = await host.call('settings'); if (settings.value.style) style.value = { ...style.value, ...settings.value.style }; if (settings.value.style?.penButton && !settings.value.pen) setSettings({ pen: { side: { draw: settings.value.style.penButton, tap: '' } } }); host.call('caps').then(c => { caps.value = c })
+  settings.value = await host.call('settings'); if (settings.value.style) style.value = { ...style.value, ...settings.value.style }; if (!settings.value.units) { setSettings({ units: 'cm' }); const s = style.value.scale; if (s.unit === 'in' && s.per === 72) setStyle({ scale: scaleOf('cm') }) } if (settings.value.style?.penButton && !settings.value.pen) setSettings({ pen: { side: { draw: settings.value.style.penButton, tap: '' } } }); host.call('caps').then(c => { caps.value = c })
   effect(() => { const k = dark.value; document.documentElement.dataset.theme = k ? 'dark' : 'light'; host.call('theme', settings.value.theme === 'dark' ? true : settings.value.theme === 'light' ? false : null); host.call('overlay', { color: '#00000000', symbolColor: k ? '#e8e9ea' : '#1b1c1d', height: 44 }) })
   effect(() => { host.call('title', active.value ? `${active.value.name.value} – ClassDF` : 'ClassDF') })
   render(<App />, document.getElementById('root')); host.on('open', openPaths); host.on('close', closeAll); const files = await host.call('ready'); await offerRecovery(); await openPaths(files); await afterStart()
 })
-start(); window.classdf = { docs, active, engine } // handy in the developer tools, and used by the end-to-end tests
+start(); window.classdf = { docs, active, engine, style } // handy in the developer tools, and used by the end-to-end tests
 window.addEventListener('unhandledrejection', e => { if (e.reason?.code !== 'CANCELLED') console.error(e.reason) })
