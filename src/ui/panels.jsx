@@ -11,18 +11,21 @@ import { Btn, Icon, Toggle, cx, own } from './ui.jsx'
 
 export const thumbs = new Map()
 export function Thumb({ d, i, w = 132 }) {
-  const ref = useRef(), ver = d.ver.value[i], p = d.pages.value[i], key = `${d.id}:${i}:${ver}`
+  const ref = useRef(), [near, setNear] = useState(false), ver = d.ver.value[i], p = d.pages.value[i], key = `${d.id}:${i}:${ver}`
+  // Only thumbnails close to view hold a picture.
+  useEffect(() => { const io = new IntersectionObserver(([x]) => setNear(x.isIntersecting), { rootMargin: '900px' }); io.observe(ref.current); return () => io.disconnect() }, [])
   useEffect(() => {
+    if (!near) { if (ref.current.width > 1) ref.current.width = ref.current.height = 1; return }
     const el = ref.current; const paint = b => { el.width = b.width; el.height = b.height; el.getContext('2d').drawImage(b, 0, 0); el.classList.add('in') }; if (thumbs.has(key)) return paint(thumbs.get(key))
-    const ac = new AbortController(), io = new IntersectionObserver(([x]) => { if (!x.isIntersecting) return; io.disconnect(); engine('thumb', { doc: d.id, page: i, scale: w * 1.6 / Math.max(p.w, p.h * 0.75) }, { signal: ac.signal }).then(r => { thumbs.set(key, r.bitmap); if (thumbs.size > 600) thumbs.delete(thumbs.keys().next().value); paint(r.bitmap) }, () => { }) }, { rootMargin: '200px' }); io.observe(el)
+    const ac = new AbortController(), io = new IntersectionObserver(([x]) => { if (!x.isIntersecting) return; io.disconnect(); engine('thumb', { doc: d.id, page: i, scale: w * 1.6 / Math.max(p.w, p.h * 0.75) }, { signal: ac.signal }).then(r => { thumbs.set(key, r.bitmap); if (thumbs.size > 80) { const k = thumbs.keys().next().value; thumbs.get(k).close(); thumbs.delete(k) } paint(r.bitmap) }, () => { }) }, { rootMargin: '200px' }); io.observe(el)
     return () => { io.disconnect(); ac.abort() }
-  }, [key])
+  }, [key, near])
   return <canvas ref={ref} class="thumb" style={{ aspectRatio: `${p.w}/${p.h}` }} />
 }
 
 const PANELS = { pages: ['Pages', PagesPanel], outline: ['Bookmarks', OutlinePanel], comments: ['Comments', CommentsPanel], search: ['Search', SearchPanel], info: ['Document', InfoPanel], calc: ['Calculator', Calculator] }
 export const RAIL = [['pages', 'thumbs', 'Pages'], ['outline', 'bookmark', 'Bookmarks'], ['comments', 'comments', 'Comments'], ['search', 'search', 'Search'], ['info', 'info', 'Document'], ['calc', 'calc', 'Calculator']]
-export function Panel({ d }) { const last = useRef('pages'); if (panel.value) last.current = panel.value; const [title, Body] = PANELS[last.current]; return <aside class={cx('panel', panel.value && 'open')} aria-label={title} aria-hidden={!panel.value} inert={!panel.value}><div class="panel-in" key={last.current + d.id}><Body d={d} title={title} /></div></aside> }
+export function Panel({ d }) { const last = useRef('pages'), [gone, setGone] = useState(!panel.value); if (panel.value) last.current = panel.value; useEffect(() => { if (panel.value) return setGone(false); const t = setTimeout(() => setGone(true), 350); return () => clearTimeout(t) }, [panel.value]); const [title, Body] = PANELS[last.current]; return <aside class={cx('panel', panel.value && 'open')} aria-label={title} aria-hidden={!panel.value} inert={!panel.value}><div class="panel-in" key={last.current + d.id}>{(panel.value || !gone) && <Body d={d} title={title} />}</div></aside> }
 const Head = ({ title, children }) => <header><h2>{title}</h2><span class="grow" />{children}</header>
 
 function PagesPanel({ d, title }) {

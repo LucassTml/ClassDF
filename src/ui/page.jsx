@@ -29,8 +29,18 @@ const unpack = r => { const { data, at } = r.ink; for (let k = 0; k < at.length;
 export const penLook = (st, marker) => marker ? { pen: 'marker', color: st.marker, width: st.markerWidth, opacity: st.markerOpacity, feel: 0, steady: st.steady } : inkPen(st)
 // A broken line keeps one width: its pattern would be lost in a line that swells.
 function inkPen(st) { const p = st.pens[st.pen] ?? st.pens[0], dash = dashFor(p.dash, p.width), kind = dash ? 'ball' : p.kind || 'pen'; return { ...p, kind, dash, opacity: st.opacity * (kind === 'pencil' ? 0.78 : 1), feel: st.feel, steady: st.steady } }
-const CAP = 9e6, cache = new Map() // recently drawn pages, for instant scroll-back
-const remember = (k, c) => { cache.delete(k); cache.set(k, c); if (cache.size > 14) cache.delete(cache.keys().next().value) }
+// Pictures of pages that just scrolled away, for instant scroll-back. A page on screen is never kept twice.
+const CAP = 3e6, KEEP = 30e6, cache = new Map()
+function remember(k, b, s) { cache.get(k)?.b.close(); cache.delete(k); cache.set(k, { b, s }); let sum = 0; for (const [q, v] of [...cache].reverse()) { sum += v.b.width * v.b.height * 4; if (sum > KEEP) { v.b.close(); cache.delete(q) } } }
+const give = k => { const v = cache.get(k); cache.delete(k); return v }
+// Where to draw again when only marks changed since `c` was drawn: pixels at scale s, or null for all of it.
+function changedPart(d, i, c, ver, s) {
+  const was = c.shown; if (!was || was.d !== d || was.s !== s || was.ver >= ver) return null; let r = null
+  for (let v = was.ver + 1; v <= ver; v++) { const p = d.patches.find(p => p.page === i && p.ver === v); if (!p) return null; r = r ? [Math.min(r[0], p.rect[0]), Math.min(r[1], p.rect[1]), Math.max(r[2], p.rect[2]), Math.max(r[3], p.rect[3])] : p.rect }
+  return [Math.floor(r[0] * s) - 3, Math.floor(r[1] * s) - 3, Math.ceil(r[2] * s) + 3, Math.ceil(r[3] * s) + 3]
+}
+const within = (a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])], roomy = r => r[2] > r[0] && r[3] > r[1]
+const drawInto = (c, r, x = 0, y = 0) => { c.getContext('2d').drawImage(r.bitmap, x, y); r.bitmap.close() }
 
 export function hit(t, p) { // nearest caret position
   let best = -1, bd = 1e9
@@ -52,26 +62,31 @@ export function Page({ d, i, box, scale, near, vp }) {
   // Draw the page. Zooming stretches the old bitmap first, then sharpens once motion settles.
   const dpr = devicePixelRatio || 1, want = scale * dpr, area = (box.w * dpr) * (box.h * dpr), rs = area > CAP ? want * Math.sqrt(CAP / area) : want; sharp.current = rs < want - 0.001
   useEffect(() => {
-    const ac = new AbortController(), key = `${d.id}:${i}:${ver}`, c = cv.current, had = cache.get(key)
-    const paint = (b, v = ver) => { seen.current.raster = v; c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); c.dataset.key = key; setFresh(false) }
-    if (!c.dataset.key && had) paint(had.b)
-    if (had && Math.abs(had.s - rs) < 0.001) { if (c.dataset.key !== key) paint(had.b); done(); return }
+    const ac = new AbortController(), key = `${d.id}:${i}:${ver}`, c = cv.current, had = give(key)
+    const paint = (b, s) => { seen.current.raster = ver; c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); b.close(); c.dataset.key = key; c.shown = { d, ver, s }; setFresh(false) }
+    if (had) paint(had.b, had.s)
+    if (c.shown?.d === d && c.shown.ver === ver && Math.abs(c.shown.s - rs) < 0.001) { done(); return () => ac.abort() }
+    let part = changedPart(d, i, c, ver, rs); if (part) { part = within(part, [0, 0, c.width, c.height]); if (!roomy(part) || (part[2] - part[0]) * (part[3] - part[1]) > c.width * c.height * 0.6) part = null }
     const wait = first.current === ver && c.dataset.key ? 130 : 0; first.current = ver
-    const id = setTimeout(() => engine('render', { doc: d.id, page: i, scale: rs }, { signal: ac.signal }).then(r => { if (ac.signal.aborted) return; remember(key, { b: r.bitmap, s: rs }); paint(r.bitmap); done() }, e => { if (e.code !== 'CANCELLED' && !/closed/.test(e.message)) console.warn(e) }), wait)
+    const id = setTimeout(() => engine('render', { doc: d.id, page: i, scale: rs, clip: part ?? undefined }, { signal: ac.signal }).then(r => { if (ac.signal.aborted) return r.bitmap.close(); if (part) { drawInto(c, r, part[0], part[1]); seen.current.raster = ver; c.dataset.key = key; c.shown = { d, ver, s: rs } } else paint(r.bitmap, rs); done() }, e => { if (e.code !== 'CANCELLED' && !/closed/.test(e.message)) console.warn(e) }), wait)
     function done() { sweep(); if (hold.current) { hold.current = false; setDraft(null); setGhost(null) } }
     return () => { clearTimeout(id); ac.abort() }
   }, [ver, rs, d])
+  // Scrolled away: hand the picture to the small cache and free the canvas at once.
+  useEffect(() => { const c = cv.current, h = hd.current; return () => { const { shown } = c, key = c.dataset.key; h.width = h.height = 0; if (shown && c.width) createImageBitmap(c).then(b => { remember(key, b, shown.s); c.width = c.height = 0 }, () => { }) } }, [])
   // Beyond the bitmap budget, redraw just the visible part at full resolution.
   useEffect(() => {
-    const c = hd.current; if (!c) return; if (rs >= want - 0.001) { c.style.display = 'none'; return }
+    const c = hd.current; if (!c) return; if (rs >= want - 0.001) { c.style.display = 'none'; c.width = c.height = 0; c.shown = null; return }
     const x0 = Math.max(0, vp.left - box.x), y0 = Math.max(0, vp.top - box.y), x1 = Math.min(box.w, vp.left + vp.w - box.x), y1 = Math.min(box.h, vp.top + vp.h - box.y); if (x1 <= x0 || y1 <= y0) return
-    const ac = new AbortController(), id = setTimeout(() => engine('render', { doc: d.id, page: i, scale: want, clip: [x0, y0, x1, y1].map(v => Math.round(v * dpr)) }, { signal: ac.signal }).then(r => { if (ac.signal.aborted) return; c.width = r.width; c.height = r.height; c.getContext('2d').drawImage(r.bitmap, 0, 0); Object.assign(c.style, { display: 'block', left: Math.round(x0 * dpr) / dpr + 'px', top: Math.round(y0 * dpr) / dpr + 'px', width: r.width / dpr + 'px', height: r.height / dpr + 'px' }); seen.current.hd = ver; sweep() }, () => { }), wets.current.length ? 0 : 140)
+    const all = [x0, y0, x1, y1].map(v => Math.round(v * dpr)), same = c.shown?.at === all.join(); let part = same && changedPart(d, i, c, ver, want); if (part) { part = within(part, all); if (!roomy(part)) { c.shown.ver = seen.current.hd = ver; sweep(); return } }
+    if (same && c.shown.ver === ver && c.shown.d === d && c.shown.s === want) return
+    const ac = new AbortController(), id = setTimeout(() => engine('render', { doc: d.id, page: i, scale: want, clip: part || all }, { signal: ac.signal }).then(r => { if (ac.signal.aborted) return r.bitmap.close(); if (part) { drawInto(c, r, part[0] - all[0], part[1] - all[1]); c.shown = { ...c.shown, ver }; seen.current.hd = ver; return sweep() } c.width = r.width; c.height = r.height; drawInto(c, r); c.shown = { d, ver, s: want, at: all.join() }; Object.assign(c.style, { display: 'block', left: Math.round(x0 * dpr) / dpr + 'px', top: Math.round(y0 * dpr) / dpr + 'px', width: r.width / dpr + 'px', height: r.height / dpr + 'px' }); seen.current.hd = ver; sweep() }, () => { }), wets.current.length ? 0 : 140)
     return () => { clearTimeout(id); ac.abort() }
   }, [ver, want, vp.top, vp.left, box.x, box.y])
   useEffect(() => { let on = true; const id = setTimeout(() => { engine('layer', { doc: d.id, page: i }).then(r => on && setData(unpack(r)), () => { }); d.text(i).then(r => on && setText(r), () => { }) }, near ? 0 : 200); return () => { on = false; clearTimeout(id) } }, [ver, near, d])
 
   // Finished pen strokes stay on their own canvas until the page underneath shows them.
-  function sweep() { const v = sharp.current ? Math.min(seen.current.raster, seen.current.hd) : seen.current.raster; wets.current = wets.current.filter(w => { if (!w.ver || w.ver > v) return true; w.busy ? w.busy.then(() => w.el.remove()) : w.el.remove(); return false }) }
+  function sweep() { const v = sharp.current ? Math.min(seen.current.raster, seen.current.hd) : seen.current.raster; wets.current = wets.current.filter(w => { if (!w.ver || w.ver > v) return true; w.busy ? w.busy.then(w.free) : w.free(); return false }) }
   const commit = guard(async (method, args) => { hold.current = true; try { return await d.do(method, { page: i, ...args }) } catch (e) { hold.current = false; setDraft(null); setGhost(null); throw e } })
   const add = (annot, then) => commit('addAnnot', { annot: { author: author(), ...annot } }).then(id => { if (id && then) then(id); return id })
   const shape = () => ({ color: st.shape, width: st.width, opacity: st.opacity, dash: dashFor(st.dash, st.width) ?? [] })
@@ -182,7 +197,7 @@ export function Page({ d, i, box, scale, near, vp }) {
     const look = { ...penLook({ ...st, pen }, marker), ...over }, mark = look.pen === 'marker', rule = ruleFor(e, root.current, scale, look.width)
     drawStroke(e, { root: root.current, P, scale, box, look, snap: st.snap && !over, mode: st.snapMode, hold: st.hold && !over, skipTap, min: mark ? 24 : 30, rule, scribbled: st.scratch && !over && !mark && !rule ? isScribble : null, done(pts, s, L, rub) {
       wets.current.push(L); const ink = { type: 'Ink', author: author(), ink: [pts], color: look.color, opacity: look.opacity ?? 1, pen: look.pen, dash: look.dash }
-      d.do(...(rub ? ['scratch', { page: i, ink }] : s ? ['addSnapped', { page: i, ink, shape: { author: author(), ...shapeAnnot(s, look) } }] : ['addAnnot', { page: i, annot: ink }])).then(r => { if (r?.gone) L.el.animate([{ opacity: L.el.style.opacity }, { opacity: 0 }], { duration: 160, fill: 'forwards' }); L.ver = d.ver.value[i]; sweep() }, x => { L.el.remove(); wets.current = wets.current.filter(w => w !== L); fail(x) })
+      d.do(...(rub ? ['scratch', { page: i, ink }] : s ? ['addSnapped', { page: i, ink, shape: { author: author(), ...shapeAnnot(s, look) } }] : ['addAnnot', { page: i, annot: ink }])).then(r => { if (r?.gone) L.el.animate([{ opacity: L.el.style.opacity }, { opacity: 0 }], { duration: 160, fill: 'forwards' }); L.ver = d.ver.value[i]; sweep() }, x => { L.free(); wets.current = wets.current.filter(w => w !== L); fail(x) })
     } })
   }
   function erase(e, p) {

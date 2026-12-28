@@ -31,19 +31,20 @@ export function snapLine(a, b, { flat = 5, diag = 3.5 } = {}) {
 export const MODES = [['lines', 'Lines only'], ['basic', 'Basic figures: circles, rectangles, triangles'], ['quads', 'Basic figures and all quadrilaterals'], ['all', 'Everything, with polygons and arrows']]
 const levelOf = s => s.kind === 'line' ? 0 : /^(rect|ellipse|curve)$/.test(s.kind) || s.kind === 'polygon' && (s.points.length === 3 || s.right) ? 1 : s.kind === 'polygon' && s.points.length === 4 ? 2 : 3
 /* pts: [[x,y],…]. hold: the pen was held still at the end, a clear request to straighten, so be more generous. */
-export function recognize(pts, { mode = 'all', ...o } = {}) { const s = anyShape(pts, o), at = MODES.findIndex(m => m[0] === mode); return s && levelOf(s) <= (at < 0 ? 3 : at) ? s : null }
-function anyShape(pts, { hold = false, min = 0 } = {}) {
+export function recognize(pts, { mode = 'all', ...o } = {}) { const at = MODES.findIndex(m => m[0] === mode), top = at < 0 ? 3 : at, s = anyShape(pts, { ...o, top }); return s && levelOf(s) <= top ? s : null }
+function anyShape(pts, { hold = false, min = 0, top = 3 } = {}) {
   if (pts.length < 2) return null
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), size = H(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))
   if (size < min || size < 2) return null
   const p = resample(pts, 128), first = p[0], last = p.at(-1); let L = 0; for (let k = 1; k < p.length; k++) L += dist(p[k], p[k - 1])
-  const chord = dist(first, last)
+  const chord = dist(first, last), loop = top > 0 && L > size * 1.7 ? oneTurn(p, hold) : null
 
   // A line
   if (chord > L * (hold ? 0.84 : 0.9)) { const dev = Math.max(...p.map(q => segDist(q, first, last))); if (dev < chord * (hold ? 0.1 : 0.055)) { const f = fitLine(p), at = q => { const t = (q[0] - f.c[0]) * f.d[0] + (q[1] - f.c[1]) * f.d[1]; return [f.c[0] + f.d[0] * t, f.c[1] + f.d[1] * t] }, [a, b] = snapLine(at(first), at(last)); return { kind: 'line', points: [a, b] } } }
   // An arrow drawn without lifting the pen
   const arrow = asArrow(p, size); if (arrow) return arrow
-  if (chord < size * (hold ? 0.34 : 0.26) && L > size * 1.75) { const c = asClosed(p, size, L, hold); if (c) return c }
+  if (chord < size * (hold ? 0.34 : 0.26) && L > size * 1.75) { const c = asClosed(p, size, L, hold, top); if (c || c === false) return c || null }
+  if (loop) { const c = asCircle(loop, hold); if (c) return c } // drawn past its start, or not quite closed
   if (hold) { // open corners: L shapes, zigzags, steps
     const ix = corners(p, size * 0.05); if (ix.length >= 3 && ix.length <= 9 && bend(p, ix) < 0.075) return { kind: 'polyline', points: level(ix.map(k => p[k])) }
   }
@@ -64,7 +65,27 @@ function arrowAt(p, size, fine) {
   return left && right && Math.max(...v.slice(t + 1).map(q => dist(q, tip))) > len * 0.045 ? { kind: 'arrow', points: snapLine(a, tip) } : null
 }
 
-function asClosed(raw, size, L, hold) {
+/* People draw circles past where they began, or stop short. Keep exactly one turn, cut where the ends meet best.
+   Returns null for strokes that do not go round once. */
+function oneTurn(p, hold) {
+  const xs = p.map(q => q[0]), ys = p.map(q => q[1]), c = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2], a = [0]; let back = 0
+  for (let k = 1; k < p.length; k++) { const d = Math.atan2((p[k - 1][0] - c[0]) * (p[k][1] - c[1]) - (p[k - 1][1] - c[1]) * (p[k][0] - c[0]), (p[k - 1][0] - c[0]) * (p[k][0] - c[0]) + (p[k - 1][1] - c[1]) * (p[k][1] - c[1])); a.push(a[k - 1] + d) }
+  const all = Math.abs(a.at(-1)), sign = Math.sign(a.at(-1)); for (let k = 1; k < a.length; k++) back += Math.max(0, -(a[k] - a[k - 1]) * sign)
+  if (all < (hold ? 285 : 300) * D2R || all > 860 * D2R || back > 0.35) return null; if (all <= Math.PI * 2) return p
+  let best = null, gap = Infinity; for (let s = 0; s < p.length && all - Math.abs(a[s]) >= Math.PI * 1.96; s++) { let e = s; while (e < p.length - 1 && Math.abs(a[e] - a[s]) < Math.PI * 2) e++; const g = dist(p[s], p[e]); if (g < gap) { gap = g; best = [s, e] } }
+  return best ? resample(p.slice(best[0], best[1] + 1), 128) : p
+}
+// Least-squares circle, so one flat or bulging side does not pull the whole circle out of place.
+function circleFit(p) {
+  const m = center(p); let xx = 0, xy = 0, yy = 0, xz = 0, yz = 0; for (const q of p) { const x = q[0] - m[0], y = q[1] - m[1], z = x * x + y * y; xx += x * x; xy += x * y; yy += y * y; xz += x * z; yz += y * z }
+  const det = xx * yy - xy * xy; if (!(det > 1e-9)) return null; const u = (xz * yy - yz * xy) / det / 2, v = (yz * xx - xz * xy) / det / 2, c = [m[0] + u, m[1] + v], r = avg(p.map(q => dist(q, c))); return { c, r, err: avg(p.map(q => Math.abs(dist(q, c) - r))) / r }
+}
+const circleOf = f => ({ kind: 'ellipse', circle: true, rect: [f.c[0] - f.r, f.c[1] - f.r, f.c[0] + f.r, f.c[1] + f.r] })
+// Slightly squashed still means a circle; only a clear oval stays an oval.
+function asCircle(p, hold) { const f = circleFit(p); if (!f || f.err > (hold ? 0.095 : 0.082)) return null; const e = ellipse(p); return e.aspect < ROUND ? e.err < 0.06 ? e.shape : null : circleOf(f) }
+const ROUND = 0.76
+
+function asClosed(raw, size, L, hold, top) {
   // Start the loop at the point farthest from the middle: a corner, if there are any.
   let p = raw.slice(); const c0 = center(p); let s = 0; p.forEach((q, k) => { if (dist(q, c0) > dist(p[s], c0)) s = k })
   p = [...p.slice(s), ...p.slice(0, s)]; p.push(p[0])
@@ -75,15 +96,17 @@ function asClosed(raw, size, L, hold) {
     go = false; const n = ix.length
     for (let k = 0; k < n; k++) { const a = p[ix[(k + n - 1) % n]], b = p[ix[k]], c = p[ix[(k + 1) % n]]; if (angleAt(a, b, c) > 155 || dist(b, c) < size * 0.12 && angleAt(a, b, c) > angleAt(b, c, p[ix[(k + 2) % n]])) { ix.splice(k, 1); go = true; break } }
   }
-  const n = ix.length, sides = ix.map((a, k) => { const b = k + 1 < n ? ix[k + 1] : ix[0] + p.length - 1, l = []; for (let j = a; j <= b; j++) l.push(p[j % (p.length - 1)]); return l })
+  const n = ix.length, limited = top < 3, may = n === 3 || n === 4 || !limited, sides = ix.map((a, k) => { const b = k + 1 < n ? ix[k + 1] : ix[0] + p.length - 1, l = []; for (let j = a; j <= b; j++) l.push(p[j % (p.length - 1)]); return l })
   const bends = avg(sides.map(q => Math.max(...q.map(x => segDist(x, q[0], q.at(-1)))) / (dist(q[0], q.at(-1)) || 1)))
   const lines = sides.map(q => { const m = q.length, k = Math.floor(m * 0.17); return fitLine(m > 8 ? q.slice(k, m - k) : q) })
   const v = lines.map((l, k) => { const g = p[ix[k]], x = cross(lines[(k + n - 1) % n], l); return x && dist(x, g) < size * 0.16 ? x : g })
   const polyErr = avg(p.map(q => Math.min(...v.map((a, k) => segDist(q, a, v[(k + 1) % n]))))) / size
   const e = ellipse(p), round = e.err < (hold ? 0.06 : 0.042) && L < e.around * 1.3 && L > e.around * 0.72
-  if (n >= 3 && n <= 6 && polyErr < 0.032 && (bends < 0.07 || (bends < 0.095 && n <= 4 && polyErr < e.err))) return tidy(v)
+  if (!may && n <= 7 && polyErr < 0.032 && bends < 0.07) return false // a clear pentagon is not a rough circle
+  if (may && n >= 3 && n <= 6 && polyErr < 0.032 && (bends < 0.07 || (bends < 0.095 && n <= 4 && polyErr < e.err))) return tidy(v)
   if (round) return e.shape
-  if (hold && n >= 3 && n <= 8 && polyErr < 0.045) return tidy(v)
+  const c = asCircle(oneTurn(raw, hold) ?? raw, hold); if (c) return c
+  if (may && hold && n >= 3 && n <= 8 && polyErr < 0.045) return tidy(v)
   return null
 }
 
@@ -91,10 +114,11 @@ function ellipse(p) {
   const c = center(p); let xx = 0, xy = 0, yy = 0; for (const q of p) { const x = q[0] - c[0], y = q[1] - c[1]; xx += x * x; xy += x * y; yy += y * y }
   const fit = t => { const u = [Math.cos(t), Math.sin(t)], A = p.map(q => q[0] * u[0] + q[1] * u[1]), B = p.map(q => -q[0] * u[1] + q[1] * u[0]), a0 = Math.min(...A), a1 = Math.max(...A), b0 = Math.min(...B), b1 = Math.max(...B), a = (a1 - a0) / 2 || 1e-6, b = (b1 - b0) / 2 || 1e-6, m = [(a0 + a1) / 2, (b0 + b1) / 2]; return { t, a, b, c: [m[0] * u[0] - m[1] * u[1], m[0] * u[1] + m[1] * u[0]], err: avg(A.map((x, k) => Math.abs(H((x - m[0]) / a, (B[k] - m[1]) / b) - 1))) * Math.sqrt(a * b) / H(2 * a, 2 * b) } }
   const t = 0.5 * Math.atan2(2 * xy, xx - yy), flat = fit(0), turn = fit(t), off = Math.abs(wrap(t / D2R, 90)), aspect = Math.max(Math.min(flat.a, flat.b) / Math.max(flat.a, flat.b) * (flat.err < 0.03), Math.min(turn.a, turn.b) / Math.max(turn.a, turn.b))
-  const e = aspect > 0.84 || off < 14 ? flat : turn; let { a, b, c: m } = e; const around = Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b)))
-  if (e === flat) { if (aspect > 0.84) a = b = (a + b) / 2; return { err: e.err, around, shape: { kind: 'ellipse', circle: a === b, rect: [m[0] - a, m[1] - b, m[0] + a, m[1] + b] } } }
+  const e = aspect > ROUND || off < 14 ? flat : turn; let { a, b, c: m } = e; const around = Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b)))
+  if (aspect > ROUND) { const f = circleFit(p); if (f) return { err: Math.min(e.err, turn.err), around, aspect, shape: circleOf(f) } }
+  if (e === flat) return { err: e.err, around, aspect: Math.min(a, b) / Math.max(a, b), shape: { kind: 'ellipse', circle: a === b, rect: [m[0] - a, m[1] - b, m[0] + a, m[1] + b] } }
   const pts = Array.from({ length: 73 }, (_, k) => { const q = k / 72 * Math.PI * 2, x = Math.cos(q) * a, y = Math.sin(q) * b; return [m[0] + x * Math.cos(e.t) - y * Math.sin(e.t), m[1] + x * Math.sin(e.t) + y * Math.cos(e.t)] })
-  return { err: e.err, around, shape: { kind: 'curve', points: pts } }
+  return { err: e.err, around, aspect, shape: { kind: 'curve', points: pts } }
 }
 
 // Near-horizontal and near-vertical edges become exactly so.

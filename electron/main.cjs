@@ -1,9 +1,11 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, nativeTheme, session, Menu, clipboard, ClipboardItem } = require('electron')
 const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), { pathToFileURL } = require('url'), { execFile } = require('child_process'), crypto = require('crypto')
-const fonts = require('./fonts.cjs'), sig = require('./sign.cjs'), updates = require('./update.cjs')
+const fonts = require('./fonts.cjs'), sig = new Proxy({}, { get: (_, k) => require('./sign.cjs')[k] }), updates = require('./update.cjs')
 
 const UI = path.join(__dirname, 'ui')
 protocol.registerSchemesAsPrivileged([{ scheme: 'classdf', privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true, stream: true } }])
+app.commandLine.appendSwitch('js-flags', '--expose-gc') // lets the interface return memory when it goes quiet
+const tidy = (() => { let t = 0; require('v8').setFlagsFromString('--expose-gc'); const gc = require('vm').runInNewContext('gc'); return () => { clearTimeout(t); t = setTimeout(gc, 1500) } })()
 if (process.platform === 'linux') app.commandLine.appendSwitch('enable-speech-dispatcher') // system voices for Read aloud
 if (!app.requestSingleInstanceLock()) app.quit()
 const OPENABLE = /\.(pdf|classdf|png|jpe?g|webp|gif|bmp|tiff?|svg|epub|cbz|fb2|txt|md|html?|docx?|rtf|odt|xlsx?|ods|csv|pptx?|odp|xopp|xoj)$/i
@@ -12,7 +14,9 @@ const pdfArgs = argv => argv.slice(1).filter(a => !a.startsWith('-') && OPENABLE
 
 // First start under the new name: bring over settings from when the app was called Folio. The old folder is left alone.
 { const now = app.getPath('userData'), was = path.join(path.dirname(now), 'Folio', 'settings.json'), to = path.join(now, 'settings.json'); if (!process.env.CLASSDF_TEST_DATA && path.basename(now) === 'ClassDF' && !fs.existsSync(to) && fs.existsSync(was)) try { fs.mkdirSync(now, { recursive: true }); fs.copyFileSync(was, to) } catch { } }
-const store = { file: () => path.join(app.getPath('userData'), 'settings.json'), get() { try { return JSON.parse(fs.readFileSync(this.file(), 'utf8')) } catch { return {} } }, set(p) { const v = { ...this.get(), ...p }; fs.mkdirSync(path.dirname(this.file()), { recursive: true }); fs.writeFileSync(this.file(), JSON.stringify(v)); return v } }
+// Settings live in memory and reach the disk shortly after they change, so dragging a slider is not a hundred writes.
+const store = { v: null, t: 0, file: () => path.join(app.getPath('userData'), 'settings.json'), get() { if (!this.v) try { this.v = JSON.parse(fs.readFileSync(this.file(), 'utf8')) } catch { this.v = {} } return this.v }, set(p) { this.v = { ...this.get(), ...p }; this.t ||= setTimeout(() => this.flush(), 300); return this.v }, flush() { if (!this.t) return; clearTimeout(this.t); this.t = 0; try { const f = this.file(), t = f + '.tmp'; fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(t, JSON.stringify(this.v)); fs.renameSync(t, f) } catch { } } }
+app.on('will-quit', () => store.flush())
 const recoveryDir = () => path.join(app.getPath('userData'), 'recovery')
 const tmp = async () => fsp.mkdtemp(path.join(os.tmpdir(), 'classdf-'))
 const drop = d => fsp.rm(d, { recursive: true, force: true, maxRetries: 3 }).catch(() => { })
@@ -125,7 +129,7 @@ const api = {
   },
   fullscreen: on => win.setFullScreen(on), close() { allowClose = true; win.close() }, title: t => win.setTitle(t)
 }
-ipcMain.handle('classdf', async (e, n, a) => { try { if (e.sender !== win?.webContents || !Object.hasOwn(api, n)) throw new Error('Not allowed'); return await api[n](...a) } catch (x) { return { __error: x.message || String(x), code: x.code } } })
+ipcMain.handle('classdf', async (e, n, a) => { try { if (e.sender !== win?.webContents || !Object.hasOwn(api, n)) throw new Error('Not allowed'); if (/^(read|write|pick|recover|saveAs|office|web|sign|printPages|paste)/.test(n)) tidy(); return await api[n](...a) } catch (x) { return { __error: x.message || String(x), code: x.code } } })
 
 const MIME = { html: 'text/html', js: 'text/javascript', css: 'text/css', wasm: 'application/wasm', svg: 'image/svg+xml', png: 'image/png', gz: 'application/gzip', woff2: 'font/woff2' }
 function serve(req) {

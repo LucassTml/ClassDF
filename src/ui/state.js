@@ -20,7 +20,7 @@ export class Doc {
     this.picked = signal(null)   // selected object {kind:'annot'|'field'|'image'|'link', page, id}
     this.editing = signal(null)  // open text editor {page, block|null, at}
     this.search = signal({ query: '', hits: [], at: -1, running: false }); this.marked = signal(new Set()); this.crop = signal(null)
-    this.texts = new Map(); this.goto = signal(null)
+    this.texts = new Map(); this.goto = signal(null); this.patches = []
   }
   // Fold the engine's response to a change back into the UI.
   apply(s) {
@@ -32,6 +32,7 @@ export class Doc {
       const n = this.pages.value.length, v = Array.from({ length: n }, (_, i) => this.ver.value[i] ?? 0)
       if (s.changed) s.changed.forEach(i => { v[i]++; if (!s.ink) this.texts.delete(i) }); else { v.forEach((_, i) => v[i]++); this.texts.clear(); this.sel.value = null; this.picked.value = null }
       const top = Math.max(0, ...v); if (!s.changed) v.fill(top + 1)
+      if (s.patch && s.changed?.length === 1) this.patches = [...this.patches.slice(-30), { page: s.changed[0], ver: v[s.changed[0]], rect: s.patch }]
       this.ver.value = v; this.rev.value++
       if (this.current.value >= n) this.current.value = n - 1
       this.marked.value = new Set([...this.marked.value].filter(i => i < n))
