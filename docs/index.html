@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ClassDF: PDFs, notes and maths in one free app</title>
+<meta name="description" content="Write on PDFs with a pen, plot functions, type equations and take notes. Free and offline, for Windows and Linux.">
+<meta property="og:title" content="ClassDF"><meta property="og:description" content="Draw it rough. Get it right. PDFs, notes and maths in one free app."><meta property="og:image" content="https://lucasstml.github.io/ClassDF/film.jpg">
+<link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="preload" href="familjen.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="top"><a class="brand" href="#top"><img src="icon.svg" alt="" width="30" height="30">ClassDF</a><nav><a href="#film" data-t="navFilm">See it work</a><a href="#all" data-t="navAll">What it does</a><a href="https://github.com/LucassTml/ClassDF">GitHub</a><button id="lang" type="button" aria-label="Mudar para português">PT</button><a class="get" href="#download" data-t="navGet">Download</a></nav></header>
+
+<main id="top">
+<section class="hero">
+  <canvas id="paper" aria-label="Paper to draw on. Rough shapes become exact." role="img"></canvas>
+  <div class="say"><h1><span data-t="h1a">Draw it rough.</span> <span class="swipe" data-t="h1b">Get it right.</span></h1>
+    <p data-t="sub">ClassDF is a free app for PDFs, notes and maths, made for people who study and teach. It works offline, on Windows and Linux.</p>
+    <div class="acts"><a class="cta" id="main-get" href="#download" data-t="get">Download ClassDF</a><a class="plain" href="#film" data-t="watch">Watch the film</a></div></div>
+  <p class="hint" id="hint"><svg viewBox="0 0 90 60" aria-hidden="true"><path d="M84 8C60 4 26 14 12 46M12 46l-5-15M12 46l15-7"/></svg><span data-t="hint">Try it: draw a circle, a box or an arrow here</span></p>
+  <div class="kit" role="group" aria-label="Pens"><button type="button" class="ink on" style="--c:#1b1c1d" aria-label="Black pen"></button><button type="button" class="ink" style="--c:#1c5fd9" aria-label="Blue pen"></button><button type="button" class="ink" style="--c:#e03131" aria-label="Red pen"></button><label class="sw"><input type="checkbox" id="snap" checked><i></i><span data-t="snap">Straighten</span></label><button type="button" id="wipe" data-t="wipe">Clear</button></div>
+</section>
+
+<section class="film" id="film"><h2 data-t="filmT">One page, from first scribble to finished PDF</h2>
+  <div class="screen"><video id="vid" src="film.mp4" poster="film.jpg" muted loop playsinline preload="none" aria-label="ClassDF in use: handwriting, a rough circle made exact, a graph with sliders, a covered answer, and a document turned into a PDF"></video><button type="button" id="play" aria-label="Play or pause"></button></div>
+  <ol class="cues"><li data-at="0" data-t="cue1">Write and draw</li><li data-at="11.4" data-t="cue2">Plot a function</li><li data-at="23" data-t="cue3">Cover the answer</li><li data-at="28" data-t="cue4">Write a document</li></ol></section>
+
+<section class="plot"><div><h2 data-t="plotT">Move a letter, watch the curve</h2><p data-t="plotP">Type a function. Every letter you leave open becomes a slider. In the app you can also find zeros and turning points, shade areas, and put the graph on your page.</p>
+    <label class="eq"><span data-t="fn">Function</span><input id="fn" spellcheck="false" autocomplete="off" value="y = a sin(b x) + c"></label><p id="fnerr" role="status"></p><div id="sliders"></div><div class="tries"><button type="button">y = a x^2 + b</button><button type="button">r = 4cos(k θ)</button><button type="button">x^2 + y^2 = r^2</button><button type="button">y = a / x</button></div></div><div class="graph" id="graph"></div></section>
+
+<section class="quiz"><h2 data-t="quizT">Cover the answers. Tap to check.</h2><p data-t="quizP">Hide any part of a page, for yourself or for the class. A tap shows it, another hides it again.</p>
+  <div class="cards"><div class="card"><p data-t="q1">The derivative of x²</p><button type="button" class="cover"><b>2x</b></button></div><div class="card"><p data-t="q2">Angles of a triangle add up to</p><button type="button" class="cover"><b>180°</b></button></div><div class="card"><p>sin 30°</p><button type="button" class="cover"><b>½</b></button></div><div class="card"><p data-t="q4">The area of a circle</p><button type="button" class="cover"><b>πr²</b></button></div></div></section>
+
+<section class="all" id="all"><h2 data-t="allT">What is in it</h2><div class="cols">
+  <div><h3 data-t="c1">Write by hand</h3><ul data-l="l1"><li>Pressure pens, brush, calligraphy, pencil</li><li>Shapes that straighten themselves, as much as you want</li><li>Scribble to erase, lasso, ruled and graph paper</li><li>A red light that fades, for explaining</li><li>Opens and saves Xournal++ notes</li></ul></div>
+  <div><h3 data-t="c2">Do the maths</h3><ul data-l="l2"><li>Graphs with sliders, key points and areas</li><li>Equations from LaTeX or your handwriting</li><li>Ruler, set squares, protractor and compass that guide the pen</li><li>Statistics and charts from pasted data</li><li>Simple and scientific calculator</li></ul></div>
+  <div><h3 data-t="c3">Work on PDFs</h3><ul data-l="l3"><li>Merge in any order, split, rotate, remove and compress</li><li>Change text and pictures already in the file</li><li>Watermark, page numbers, passwords, signatures</li><li>Read text from scans, a whole file or one area</li><li>Two files side by side, or their differences</li></ul></div>
+  <div><h3 data-t="c4">Write and ask</h3><ul data-l="l4"><li>Documents that open in Word</li><li>Markdown notes that link to each other</li><li>Summaries and questions, using your own Claude Code, Codex, OpenCode or Antigravity</li><li>Answers that point to the page they came from</li><li>Everything else stays on your computer</li></ul></div></div></section>
+
+<section class="light"><h2 data-t="lightT">It leaves room for everything else</h2><div class="bars"><div><span data-t="barA">ClassDF 2.3</span><i style="--w:100%"></i><b>585 MB</b></div><div class="now"><span>ClassDF 3.0.0</span><i id="barnow"></i><b id="mbnow"></b></div></div><p data-t="lightP">Memory after scrolling and writing through a 60-page scan on a high-resolution screen.</p></section>
+
+<section class="download" id="download"><h2 data-t="dlT">Get ClassDF 3.0.0</h2><p data-t="dlP">Free, with its source open. No account.</p><div class="files"><a class="file" data-os="win" href="https://github.com/LucassTml/ClassDF/releases/download/v3.0.0/ClassDF-Setup-3.0.0.exe"><b>Windows 10, 11</b><span data-t="dlWin">Installer. If Windows asks, choose “More info”, then “Run anyway”.</span></a><a class="file" data-os="linux" href="https://github.com/LucassTml/ClassDF/releases/download/v3.0.0/classdf-3.0.0-1-x86_64.pkg.tar.zst"><b>Arch Linux</b><span data-t="dlArch">Then install it with the command below.</span></a><a class="file" href="https://github.com/LucassTml/ClassDF/releases/download/v3.0.0/classdf-3.0.0-linux-x64.tar.gz"><b data-t="dlOther">Other Linux</b><span data-t="dlTar">Unpack it and run classdf.</span></a></div><button type="button" class="cmd" id="cmd"><code>sudo pacman -U classdf-3.0.0-1-x86_64.pkg.tar.zst</code><span data-t="copy">Copy</span></button></section>
+</main>
+<footer><span data-t="foot">Made by LucassTml. AGPL-3.0, built on MuPDF.</span><a href="https://github.com/LucassTml/ClassDF" data-t="src">Source code</a><a href="https://github.com/LucassTml/ClassDF/issues" data-t="bugs">Report a problem</a></footer>
+<script type="module" src="site.js"></script>
+</body></html>

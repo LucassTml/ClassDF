@@ -1,13 +1,11 @@
 // Working with marks as objects: several at once, the clipboard, the right-click menu, and the ruler.
-import { useRef } from 'preact/hooks'
-import { signal } from '@preact/signals'
 import { engine, host } from './engine.js'
-import { tool, style, guard, toast, author, ask, menu, view, active, units } from './state.js'
+import { tool, style, guard, toast, author, ask, menu, view, active } from './state.js'
 import { pagesOf, selectedText } from './actions.js'
 import { Bar } from './page.jsx'
 import { keyOf } from './keys.js'
 import { boundsOf } from './hits.js'
-import { Btn, Icon, Swatches, Slider, cx } from './ui.jsx'
+import { Btn, Swatches, Slider, cx } from './ui.jsx'
 import { useState } from 'preact/hooks'
 
 export const STATUS = ['Accepted', 'Rejected', 'Completed', 'Cancelled']
@@ -50,21 +48,4 @@ export function ManyBar({ d, page, list, S, box, rect }) {
   </Bar>
 }
 
-/* ---------- ruler ---------- */
-export const ruler = signal(null) // {x, y, a}: center in window pixels, angle in degrees
-const HALF = 30, LONG = 330
-// When a line starts beside the ruler, keep it on that edge.
-export function ruleFor(e, root, scale, width) {
-  const r = ruler.value; if (!r) return null; const v = root.closest('.viewer').getBoundingClientRect(), c = Math.cos(r.a * Math.PI / 180), s = Math.sin(r.a * Math.PI / 180), ox = v.left + r.x, oy = v.top + r.y, local = (x, y) => [(x - ox) * c + (y - oy) * s, -(x - ox) * s + (y - oy) * c]
-  const q = local(e.clientX, e.clientY); if (Math.abs(q[0]) > LONG + 20 || Math.abs(Math.abs(q[1]) - HALF) > 26) return null
-  const y = Math.sign(q[1]) * (HALF + width * scale / 2), pg = root.getBoundingClientRect(); return p => { const l = local(pg.left + p[0] * scale, pg.top + p[1] * scale), x = Math.max(-LONG, Math.min(LONG, l[0])); return [(ox + x * c - y * s - pg.left) / scale, (oy + x * s + y * c - pg.top) / scale] }
-}
-export function Ruler({ d }) {
-  const r = ruler.value, ref = useRef(); if (!r || !d) return null
-  const cm = (units() === 'in' ? 72 : 72 / 2.54) * d.scale(), n = Math.floor((LONG * 2 - 16) / cm * 2), turn = a => { a = ((a + 180) % 360 + 360) % 360 - 180; const k = Math.round(a / 15) * 15; return Math.abs(a - k) < 1.2 ? k : a }
-  const down = e => { if (e.pointerType === 'pen' && e.button) return; e.stopPropagation(); e.preventDefault(); const el = ref.current, s = [e.clientX, e.clientY], at = ruler.value; el.setPointerCapture(e.pointerId); const spin = e.target.closest('.spin'), b = el.parentElement.getBoundingClientRect(); const mv = m => { ruler.value = spin ? { ...at, a: turn(Math.atan2(m.clientY - b.top - at.y, m.clientX - b.left - at.x) * 180 / Math.PI) } : { ...at, x: at.x + m.clientX - s[0], y: at.y + m.clientY - s[1] } }; el.addEventListener('pointermove', mv); el.addEventListener('pointerup', () => el.removeEventListener('pointermove', mv), { once: true }) }
-  return <div class="ruler" ref={ref} role="group" aria-label="Ruler" style={{ left: r.x - LONG, top: r.y - HALF, width: LONG * 2, height: HALF * 2, transform: `rotate(${r.a}deg)` }} onPointerDown={down} onDblClick={() => { ruler.value = { ...r, a: 0 } }} onWheel={e => { e.stopPropagation(); ruler.value = { ...r, a: turn(r.a + Math.sign(e.deltaY) * (e.shiftKey ? 0.5 : 2.5)) } }}>
-    <svg width={LONG * 2} height={HALF * 2}>{Array.from({ length: Math.max(0, n) + 1 }, (_, k) => { const x = 8 + k * cm / 2; return x < LONG * 2 - 8 && <path key={k} d={`M${x} 0v${k % 2 ? 6 : 11}M${x} ${HALF * 2}v${k % 2 ? -6 : -11}`} /> })}{Array.from({ length: Math.max(0, n >> 1) }, (_, k) => { const x = 8 + (k + 1) * cm; return cm > 16 && x < LONG * 2 - 70 && Math.abs(x - LONG) > 26 && <text key={'t' + k} x={x} y="21">{k + 1}</text> })}</svg><b>{Math.round(Math.abs(r.a > 90 ? r.a - 180 : r.a < -90 ? r.a + 180 : r.a) * 10) / 10}°</b><button type="button" class="spin" aria-label="Turn the ruler"><Icon name="rotR" size={15} /></button><button type="button" class="off" aria-label="Put the ruler away" onPointerDown={e => e.stopPropagation()} onClick={() => { ruler.value = null }}><Icon name="x" size={15} /></button></div>
-}
-export const toggleRuler = () => { const v = document.querySelector('.viewer')?.getBoundingClientRect(); ruler.value = ruler.value || !v ? null : { x: v.width / 2, y: v.height * 0.4, a: 0 } }
 export { boundsOf, cx, active }

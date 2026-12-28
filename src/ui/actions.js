@@ -23,6 +23,7 @@ export async function asPdf(f) {
 
 export async function openFile(f, { quiet } = {}) {
   const there = f.path && docs.value.find(d => d.path.value === f.path); if (there) return activate(there)
+  if (!f.as && /\.(docx|md|markdown)$/i.test(f.name)) { const r = await ask({ kind: 'confirm', title: `Open “${f.name}” to edit, or as a PDF?`, text: 'As a PDF you can draw on it, comment and sign. To change the text, edit it.', ok: 'Edit', other: 'As a PDF' }); if (!r) return; if (r === true) return void await (await import('./write/notes.js')).openNote(f) }
   const isPdf = PDF.test(f.name)
   return working(isPdf ? 'Opening' : 'Converting to PDF', async () => {
     let bytes = isPdf ? f.bytes : await asPdf(f), password, info
@@ -131,8 +132,10 @@ export async function markSelection(d, annot) {
   if (items.length) await d.do('addAnnots', { items }); d.sel.value = null
 }
 
-// Keep a copy of unsaved work so a crash or power cut costs at most a minute.
-setInterval(async () => { for (const d of docs.value) if (d.dirty.value && d.backedUp !== d.rev.value && !d.info.value.encryption) try { const rev = d.rev.value, bytes = await engine('save', { doc: d.id, encrypt: null }); await host.call('recover', { save: { id: 'd' + d.id, name: d.name.value, path: d.path.value, bytes } }); d.backedUp = rev } catch (e) { console.warn('backup', e) } }, 60000)
+// Keep a copy of unsaved work so a crash or power cut costs little. It waits for a pause in the work, and files that
+// take long to write are copied less often.
+let busyAt = 0; for (const k of ['pointermove', 'keydown', 'wheel']) addEventListener(k, () => { busyAt = Date.now() }, { passive: true, capture: true })
+setInterval(async () => { for (const d of docs.value) if (d.dirty.value && d.backedUp !== d.rev.value && !d.info.value.encryption && Date.now() > (d.nextBackup ||= Date.now() + 50000) && (Date.now() - busyAt > 3000 || Date.now() > d.nextBackup + 90000)) try { const t0 = performance.now(), rev = d.rev.value, bytes = await engine('save', { doc: d.id, encrypt: null }); await host.call('recover', { save: { id: 'd' + d.id, name: d.name.value, path: d.path.value, bytes } }); d.backedUp = rev; d.nextBackup = Date.now() + Math.max(50000, (performance.now() - t0) * 50) } catch (e) { d.nextBackup = Date.now() + 60000; console.warn('backup', e) } }, 5000)
 export async function offerRecovery() {
   const list = await host.call('recover', { list: true }) || []; if (!list.length) return
   const r = await ask({ kind: 'confirm', title: 'Restore unsaved work?', text: `ClassDF closed before ${list.length === 1 ? `“${list[0].name}” was` : `${list.length} documents were`} saved.`, ok: 'Restore', other: 'Discard' })

@@ -15,7 +15,11 @@ const KINDS = {
   info: ({ m }) => <div class="pad"><h2>{m.title}</h2><p class="pre">{m.text}</p><div class="foot"><span class="grow" /><Btn kind="primary" label="OK" onClick={() => m.done(true)} /></div></div>,
   password: ({ m }) => <form class="pad" onSubmit={e => { e.preventDefault(); m.done(e.currentTarget.pw.value) }}><h2>{m.title}</h2><p>{m.text}</p><input name="pw" type="password" aria-label="Password" placeholder="Password" autocomplete="off" />{m.error && <p class="err" role="alert">{m.error}</p>}<Foot m={m} ok="Open" /></form>,
   text: ({ m }) => <form class="pad" onSubmit={e => { e.preventDefault(); m.done(e.currentTarget.v.value.trim()) }}><h2>{m.title}</h2>{m.multiline ? <textarea name="v" rows={4} aria-label={m.title} defaultValue={m.value} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); m.done(e.currentTarget.value.trim()) } }} /> : <input name="v" aria-label={m.title} defaultValue={m.value} />}<Foot m={m} ok={m.ok || 'OK'} /></form>,
-  link: LinkBody, signature: SignatureBody, saveas: SaveAsBody, update: UpdateBody
+  found: FoundBody, link: LinkBody, signature: SignatureBody, saveas: SaveAsBody, update: UpdateBody
+}
+// Text read from an area: correct it, then copy it or write it over the picture.
+function FoundBody({ m }) {
+  const [v, set] = useState(m.value), [l, setL] = useState(m.langs[0]); return <div class="pad"><h2>{m.title}</h2><textarea rows={9} aria-label="Text" value={v} onInput={e => set(e.currentTarget.value)} /><div class="foot"><select aria-label="Language" value={l} onChange={e => { setL(e.currentTarget.value); setSettings({ ocrLangs: [e.currentTarget.value, ...m.langs.filter(x => x !== e.currentTarget.value && x !== l)] }); m.done({ redo: true }) }}>{Object.entries({ eng: 'English', por: 'Portuguese', spa: 'Spanish', fra: 'French', deu: 'German', ita: 'Italian' }).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select><span class="grow" /><Btn label="Cancel" onClick={() => m.done(null)} /><Btn label="Write on page" onClick={() => m.done({ text: v })} /><Btn kind="primary" label="Copy" onClick={() => m.done({ copy: true, text: v })} /></div></div>
 }
 // Release notes, without the download table and Markdown marks.
 const plainNotes = s => s.replace(/\r/g, '').replace(/^## Downloads[\s\S]*?(?=^## |(?![\s\S]))/m, '').split('\n').filter(l => !/^\s*\|/.test(l)).join('\n').replace(/^#+\s*/gm, '').replace(/^\s*[-*]\s+/gm, '• ').replace(/\*\*|`/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\n{3,}/g, '\n\n').trim()

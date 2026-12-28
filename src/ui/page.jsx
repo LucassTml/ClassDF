@@ -1,7 +1,7 @@
 import { useRef, useEffect, useState } from 'preact/hooks'
 import { signal } from '@preact/signals'
 import { engine, host } from './engine.js'
-import { tool, style, setStyle, guard, fail, toast, author, ask, active, speaking, sheet, view, settings, units } from './state.js'
+import { tool, style, setStyle, guard, fail, toast, author, ask, active, speaking, sheet, view, settings, units, light } from './state.js'
 import { ordered, rects, markSelection, selectedText, jump, saveBytes } from './actions.js'
 import { Btn, Icon, Swatches, Slider, clamp, cx } from './ui.jsx'
 import { TextEditor, EditLayer } from './edit.jsx'
@@ -15,11 +15,14 @@ import { sayLength, sayArea, sayWidth } from '../ink/units.js'
 import { inside, seg, annotAt, annotsIn, boundsOf, startPan } from './hits.js'
 import { cursorCss } from './cursors.js'
 import { keyOf, penButton, penOf, runCommand } from './keys.js'
-import { ManyBar, marksMenu, ruleFor } from './marks.jsx'
+import { ManyBar, marksMenu } from './marks.jsx'
+import { ruleFor } from './geometry.jsx'
+import { openArt } from './studio.jsx'
+import { readArea } from './ocr.js'
 
 export const placing = signal(null) // {bytes, url, ratio, w, as:'annot'|'content'}
 const MARKUP = { highlight: 'Highlight', underline: 'Underline', strike: 'StrikeOut', squiggly: 'Squiggly' }
-const DRAG = { callout: 1, triangle: 1, diamond: 1, axes: 1, line: 1, arrow: 1, rect: 1, ellipse: 1, cloud: 1, textbox: 1, link: 1, snapshot: 1, distance: 1, stamp: 1, fText: 1, fCheck: 1, fRadio: 1, fCombo: 1, fList: 1, fSig: 1 }
+const DRAG = { cover: 1, ocr: 1, callout: 1, triangle: 1, diamond: 1, axes: 1, line: 1, arrow: 1, rect: 1, ellipse: 1, cloud: 1, textbox: 1, link: 1, snapshot: 1, distance: 1, stamp: 1, fText: 1, fCheck: 1, fRadio: 1, fCombo: 1, fList: 1, fSig: 1 }
 const FIELD = { fText: 'text', fCheck: 'checkbox', fRadio: 'radio', fCombo: 'combo', fList: 'list', fSig: 'signature' }
 const norm = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]
 // Points of the shapes that are made by dragging out a box.
@@ -29,8 +32,18 @@ const unpack = r => { const { data, at } = r.ink; for (let k = 0; k < at.length;
 export const penLook = (st, marker) => marker ? { pen: 'marker', color: st.marker, width: st.markerWidth, opacity: st.markerOpacity, feel: 0, steady: st.steady } : inkPen(st)
 // A broken line keeps one width: its pattern would be lost in a line that swells.
 function inkPen(st) { const p = st.pens[st.pen] ?? st.pens[0], dash = dashFor(p.dash, p.width), kind = dash ? 'ball' : p.kind || 'pen'; return { ...p, kind, dash, opacity: st.opacity * (kind === 'pencil' ? 0.78 : 1), feel: st.feel, steady: st.steady } }
-const CAP = 9e6, cache = new Map() // recently drawn pages, for instant scroll-back
-const remember = (k, c) => { cache.delete(k); cache.set(k, c); if (cache.size > 14) cache.delete(cache.keys().next().value) }
+// Pictures of pages that just scrolled away, for instant scroll-back. A page on screen is never kept twice.
+const CAP = () => light() ? 1.6e6 : 3e6, KEEP = () => light() ? 8e6 : 30e6, cache = new Map()
+function remember(k, b, s) { cache.get(k)?.b.close(); cache.delete(k); cache.set(k, { b, s }); let sum = 0; for (const [q, v] of [...cache].reverse()) { sum += v.b.width * v.b.height * 4; if (sum > KEEP()) { v.b.close(); cache.delete(q) } } }
+const give = k => { const v = cache.get(k); cache.delete(k); return v }
+// Where to draw again when only marks changed since `c` was drawn: pixels at scale s, or null for all of it.
+function changedPart(d, i, c, ver, s) {
+  const was = c.shown; if (!was || was.d !== d || was.s !== s || was.ver >= ver) return null; let r = null
+  for (let v = was.ver + 1; v <= ver; v++) { const p = d.patches.find(p => p.page === i && p.ver === v); if (!p) return null; r = r ? [Math.min(r[0], p.rect[0]), Math.min(r[1], p.rect[1]), Math.max(r[2], p.rect[2]), Math.max(r[3], p.rect[3])] : p.rect }
+  return [Math.floor(r[0] * s) - 3, Math.floor(r[1] * s) - 3, Math.ceil(r[2] * s) + 3, Math.ceil(r[3] * s) + 3]
+}
+const within = (a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])], roomy = r => r[2] > r[0] && r[3] > r[1]
+const drawInto = (c, r, x = 0, y = 0) => { c.getContext('2d').drawImage(r.bitmap, x, y); r.bitmap.close() }
 
 export function hit(t, p) { // nearest caret position
   let best = -1, bd = 1e9
@@ -50,36 +63,42 @@ export function Page({ d, i, box, scale, near, vp }) {
 
   const wets = useRef([]), seen = useRef({ raster: -1, hd: -1 }), sharp = useRef(false), many = d.picked.value?.kind === 'annots' && d.picked.value.page === i ? d.picked.value.ids : null
   // Draw the page. Zooming stretches the old bitmap first, then sharpens once motion settles.
-  const dpr = devicePixelRatio || 1, want = scale * dpr, area = (box.w * dpr) * (box.h * dpr), rs = area > CAP ? want * Math.sqrt(CAP / area) : want; sharp.current = rs < want - 0.001
+  const dpr = devicePixelRatio || 1, want = scale * dpr, area = (box.w * dpr) * (box.h * dpr), rs = area > CAP() ? want * Math.sqrt(CAP() / area) : want; sharp.current = rs < want - 0.001
   useEffect(() => {
-    const ac = new AbortController(), key = `${d.id}:${i}:${ver}`, c = cv.current, had = cache.get(key)
-    const paint = (b, v = ver) => { seen.current.raster = v; c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); c.dataset.key = key; setFresh(false) }
-    if (!c.dataset.key && had) paint(had.b)
-    if (had && Math.abs(had.s - rs) < 0.001) { if (c.dataset.key !== key) paint(had.b); done(); return }
+    const ac = new AbortController(), key = `${d.id}:${i}:${ver}`, c = cv.current, had = give(key)
+    const paint = (b, s) => { seen.current.raster = ver; c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); b.close(); c.dataset.key = key; c.shown = { d, ver, s }; setFresh(false) }
+    if (had) paint(had.b, had.s)
+    if (c.shown?.d === d && c.shown.ver === ver && Math.abs(c.shown.s - rs) < 0.001) { done(); return () => ac.abort() }
+    let part = changedPart(d, i, c, ver, rs); if (part) { part = within(part, [0, 0, c.width, c.height]); if (!roomy(part) || (part[2] - part[0]) * (part[3] - part[1]) > c.width * c.height * 0.6) part = null }
     const wait = first.current === ver && c.dataset.key ? 130 : 0; first.current = ver
-    const id = setTimeout(() => engine('render', { doc: d.id, page: i, scale: rs }, { signal: ac.signal }).then(r => { if (ac.signal.aborted) return; remember(key, { b: r.bitmap, s: rs }); paint(r.bitmap); done() }, e => { if (e.code !== 'CANCELLED' && !/closed/.test(e.message)) console.warn(e) }), wait)
+    const id = setTimeout(() => engine('render', { doc: d.id, page: i, scale: rs, clip: part ?? undefined }, { signal: ac.signal }).then(r => { if (ac.signal.aborted) return r.bitmap.close(); if (part) { drawInto(c, r, part[0], part[1]); seen.current.raster = ver; c.dataset.key = key; c.shown = { d, ver, s: rs } } else paint(r.bitmap, rs); done() }, e => { if (e.code !== 'CANCELLED' && !/closed/.test(e.message)) console.warn(e) }), wait)
     function done() { sweep(); if (hold.current) { hold.current = false; setDraft(null); setGhost(null) } }
     return () => { clearTimeout(id); ac.abort() }
   }, [ver, rs, d])
+  // Scrolled away: hand the picture to the small cache and free the canvas at once.
+  useEffect(() => { const c = cv.current, h = hd.current; return () => { const { shown } = c, key = c.dataset.key; h.width = h.height = 0; if (shown && c.width) createImageBitmap(c).then(b => { remember(key, b, shown.s); c.width = c.height = 0 }, () => { }) } }, [])
   // Beyond the bitmap budget, redraw just the visible part at full resolution.
   useEffect(() => {
-    const c = hd.current; if (!c) return; if (rs >= want - 0.001) { c.style.display = 'none'; return }
+    const c = hd.current; if (!c) return; if (rs >= want - 0.001) { c.style.display = 'none'; c.width = c.height = 0; c.shown = null; return }
     const x0 = Math.max(0, vp.left - box.x), y0 = Math.max(0, vp.top - box.y), x1 = Math.min(box.w, vp.left + vp.w - box.x), y1 = Math.min(box.h, vp.top + vp.h - box.y); if (x1 <= x0 || y1 <= y0) return
-    const ac = new AbortController(), id = setTimeout(() => engine('render', { doc: d.id, page: i, scale: want, clip: [x0, y0, x1, y1].map(v => Math.round(v * dpr)) }, { signal: ac.signal }).then(r => { if (ac.signal.aborted) return; c.width = r.width; c.height = r.height; c.getContext('2d').drawImage(r.bitmap, 0, 0); Object.assign(c.style, { display: 'block', left: Math.round(x0 * dpr) / dpr + 'px', top: Math.round(y0 * dpr) / dpr + 'px', width: r.width / dpr + 'px', height: r.height / dpr + 'px' }); seen.current.hd = ver; sweep() }, () => { }), wets.current.length ? 0 : 140)
+    const all = [x0, y0, x1, y1].map(v => Math.round(v * dpr)), same = c.shown?.at === all.join(); let part = same && changedPart(d, i, c, ver, want); if (part) { part = within(part, all); if (!roomy(part)) { c.shown.ver = seen.current.hd = ver; sweep(); return } }
+    if (same && c.shown.ver === ver && c.shown.d === d && c.shown.s === want) return
+    const ac = new AbortController(), id = setTimeout(() => engine('render', { doc: d.id, page: i, scale: want, clip: part || all }, { signal: ac.signal }).then(r => { if (ac.signal.aborted) return r.bitmap.close(); if (part) { drawInto(c, r, part[0] - all[0], part[1] - all[1]); c.shown = { ...c.shown, ver }; seen.current.hd = ver; return sweep() } c.width = r.width; c.height = r.height; drawInto(c, r); c.shown = { d, ver, s: want, at: all.join() }; Object.assign(c.style, { display: 'block', left: Math.round(x0 * dpr) / dpr + 'px', top: Math.round(y0 * dpr) / dpr + 'px', width: r.width / dpr + 'px', height: r.height / dpr + 'px' }); seen.current.hd = ver; sweep() }, () => { }), wets.current.length ? 0 : 140)
     return () => { clearTimeout(id); ac.abort() }
   }, [ver, want, vp.top, vp.left, box.x, box.y])
   useEffect(() => { let on = true; const id = setTimeout(() => { engine('layer', { doc: d.id, page: i }).then(r => on && setData(unpack(r)), () => { }); d.text(i).then(r => on && setText(r), () => { }) }, near ? 0 : 200); return () => { on = false; clearTimeout(id) } }, [ver, near, d])
 
   // Finished pen strokes stay on their own canvas until the page underneath shows them.
-  function sweep() { const v = sharp.current ? Math.min(seen.current.raster, seen.current.hd) : seen.current.raster; wets.current = wets.current.filter(w => { if (!w.ver || w.ver > v) return true; w.busy ? w.busy.then(() => w.el.remove()) : w.el.remove(); return false }) }
+  function sweep() { const v = sharp.current ? Math.min(seen.current.raster, seen.current.hd) : seen.current.raster; wets.current = wets.current.filter(w => { if (!w.ver || w.ver > v) return true; w.busy ? w.busy.then(w.free) : w.free(); return false }) }
   const commit = guard(async (method, args) => { hold.current = true; try { return await d.do(method, { page: i, ...args }) } catch (e) { hold.current = false; setDraft(null); setGhost(null); throw e } })
   const add = (annot, then) => commit('addAnnot', { annot: { author: author(), ...annot } }).then(id => { if (id && then) then(id); return id })
   const shape = () => ({ color: st.shape, width: st.width, opacity: st.opacity, dash: dashFor(st.dash, st.width) ?? [] })
 
   function down(e) {
     if (e.target.closest('.no-page')) return
-    const btn = penButton(e); if (!btn && (e.button || t === 'hand')) return
-    const p = P(e), tol = 5 / scale; root.current.closest('.viewer').focus({ preventScroll: true })
+    const btn = penButton(e); if (!btn && t === 'hand' && !e.button) { const c = coverAt(P(e)); if (c) { e.stopPropagation(); return flip(c) } } if (!btn && (e.button || t === 'hand')) return
+    const p = P(e), tol = 5 / scale; if (!btn && t === 'select' && !e.shiftKey) { const c = coverAt(p); if (c && picked?.id !== c.id) { d.picked.value = null; return flip(c) } }
+    root.current.closest('.viewer').focus({ preventScroll: true })
     if (btn) { d.flush?.(); return penAct(e, p, penOf(btn)) }
     if (d.editing.value && t !== 'edit') { d.flush?.(); return }
     if (placing.value) return place(p)
@@ -103,6 +122,7 @@ export function Page({ d, i, box, scale, near, vp }) {
     if (t === 'laser') return light(e)
     if (t === 'lasso') { const b = many && boundsOf(data.annots.filter(a => many.includes(a.id))); return b && inside(b, p, 3 / scale) && !e.shiftKey ? dragMany(e, many, b, p) : lasso(e, p) }
     if (t === 'space') return makeSpace(e, p)
+    if (t === 'cover') { const c = coverAt(p); if (c) { tool.value = 'select'; d.picked.value = { kind: 'annot', page: i, id: c.id }; return dragMany(e, [c.id], c.rect, p) } }
     if (t === 'number') { guard(async () => { const n = Math.max(0, ...(await engine('comments', { doc: d.id })).map(a => a.count || 0)) + 1, r = 10; await add({ type: 'Stamp', rect: [p[0] - r, p[1] - r, p[0] + r, p[1] + r], count: n, color: st.number || '#e03131' }) })(); return }
     if (t === 'insert') { const h = text && hit(text, p), l = h && h.dist < 12 && text.lines[h.line]; guard(async () => { const v = await ask({ kind: 'text', title: 'Text to insert here', multiline: true, ok: 'Add mark' }); if (!v) return; const k = l && Math.min(h.ix, l.end - 1), x = l ? (h.ix >= l.end ? text.quads[k * 4 + 2] : text.quads[k * 4]) : p[0]; await d.do('markInsert', { page: i, at: [x, l ? l.bbox[3] : p[1]], size: l ? l.bbox[3] - l.bbox[1] : 12, contents: v, author: author(), color: st.strike }) })(); return }
     if (t === 'file') { guard(async () => { const [f] = await host.call('pick', { kind: 'any', multi: false }); if (!f) return; const id = await d.do('addAnnot', { page: i, annot: { type: 'FileAttachment', at: p, file: { name: f.name, bytes: f.bytes }, author: author() } }); tool.value = 'select'; d.picked.value = { kind: 'annot', page: i, id } })(); return }
@@ -128,6 +148,8 @@ export function Page({ d, i, box, scale, near, vp }) {
     addEventListener('pointermove', mv); addEventListener('pointerup', up)
     function finish() { markSelection(d, { type: mk, color: mk === 'Redact' ? undefined : st[t], author: author() }).catch(fail) }
   }
+  // Covered answers open and close with a tap.
+  const coverAt = p => data.annots.findLast(a => a.cover && inside(a.rect, p)), flip = a => d.do('lift', { page: i, ids: [a.id], up: a.cover === 'shut' }).catch(fail)
   const light = e => shine(e, { root: root.current, point: P, w: box.w / scale, h: box.h / scale, px: scale })
   const snapTo = q => st.gridSnap && isShape(t) ? q.map(v => Math.round(v / st.grid) * st.grid) : q
   const choose = ids => { d.sel.value = null; d.picked.value = !ids.length ? null : ids.length === 1 && t === 'select' ? { kind: 'annot', page: i, id: ids[0] } : { kind: 'annots', page: i, ids } }
@@ -162,6 +184,8 @@ export function Page({ d, i, box, scale, near, vp }) {
       if (!big) return setDraft(null)
       if (t === 'snapshot') { setDraft(null); return guard(async () => { const s = 3, c = r.map(v => Math.round(v * s)), b = (await engine('render', { doc: d.id, page: i, scale: s, clip: c })).bitmap, o = new OffscreenCanvas(b.width, b.height); o.getContext('2d').drawImage(b, 0, 0); await host.call('copyImage', new Uint8Array(await (await o.convertToBlob()).arrayBuffer())); toast('Copied to the clipboard as an image'); tool.value = 'select' })() }
       if (t === 'link') { setDraft(null); return linkDialog(r) }
+      if (t === 'ocr') { setDraft(null); return readArea(d, i, r).catch(fail) }
+      if (t === 'cover') return add({ type: 'Square', rect: r, color: st.cover, fill: st.cover, width: 0, cover: true })
       if (t === 'line' || t === 'arrow') return add({ type: 'Line', line: [p, q], ...shape(), ends: { start: t === 'arrow' && st.bothEnds ? 'ClosedArrow' : 'None', end: t === 'arrow' ? 'ClosedArrow' : 'None' }, ...(t === 'arrow' ? { fill: st.shape } : {}) })
       if (t === 'distance') { const m = measureText(Math.hypot(q[0] - p[0], q[1] - p[1])); return add({ type: 'Line', line: [p, q], ...shape(), dash: [], width: 1, ends: { start: 'Butt', end: 'Butt' }, contents: m, caption: true, measure: m }) }
       if (t === 'triangle' || t === 'diamond') return add({ type: 'Polygon', points: boxed(t, p, q), ...shape(), fill: st.fill })
@@ -182,7 +206,7 @@ export function Page({ d, i, box, scale, near, vp }) {
     const look = { ...penLook({ ...st, pen }, marker), ...over }, mark = look.pen === 'marker', rule = ruleFor(e, root.current, scale, look.width)
     drawStroke(e, { root: root.current, P, scale, box, look, snap: st.snap && !over, mode: st.snapMode, hold: st.hold && !over, skipTap, min: mark ? 24 : 30, rule, scribbled: st.scratch && !over && !mark && !rule ? isScribble : null, done(pts, s, L, rub) {
       wets.current.push(L); const ink = { type: 'Ink', author: author(), ink: [pts], color: look.color, opacity: look.opacity ?? 1, pen: look.pen, dash: look.dash }
-      d.do(...(rub ? ['scratch', { page: i, ink }] : s ? ['addSnapped', { page: i, ink, shape: { author: author(), ...shapeAnnot(s, look) } }] : ['addAnnot', { page: i, annot: ink }])).then(r => { if (r?.gone) L.el.animate([{ opacity: L.el.style.opacity }, { opacity: 0 }], { duration: 160, fill: 'forwards' }); L.ver = d.ver.value[i]; sweep() }, x => { L.el.remove(); wets.current = wets.current.filter(w => w !== L); fail(x) })
+      d.do(...(rub ? ['scratch', { page: i, ink }] : s ? ['addSnapped', { page: i, ink, shape: { author: author(), ...shapeAnnot(s, look) } }] : ['addAnnot', { page: i, annot: ink }])).then(r => { if (r?.gone) L.el.animate([{ opacity: L.el.style.opacity }, { opacity: 0 }], { duration: 160, fill: 'forwards' }); L.ver = d.ver.value[i]; sweep() }, x => { L.free(); wets.current = wets.current.filter(w => w !== L); fail(x) })
     } })
   }
   function erase(e, p) {
@@ -214,10 +238,11 @@ export function Page({ d, i, box, scale, near, vp }) {
   let selRects = []; if (sel && text) { const [a, b] = ordered(sel); if (i >= a.page && i <= b.page) selRects = rects(text, i === a.page ? a.ix : 0, i === b.page ? b.ix : text.chars.length) }
   const pa = picked?.kind === 'annot' && data.annots.find(a => a.id === picked.id), shapeBox = pa && (pa.box ?? pa.rect), fieldsOn = t === 'select' || t === 'form' || FIELD[t], sp = speaking.value?.page === i && speaking.value.rect
   return <div ref={root} class={cx('page', fresh && 'fresh', (picked || (sel?.done && ordered(sel)[1].page === i) || d.editing.value?.page === i) && 'lift')} data-page={i} style={{ transform: `translate(${box.x}px,${box.y}px)`, width: box.w, height: box.h, cursor: writes }} data-cursor={look ? st.cursor : undefined} onPointerDown={down} onContextMenu={menuAt} onPointerMove={move} onPointerLeave={() => { if (/place|erase/.test(draft?.kind) && !hold.current) setDraft(null) }}
-    onDblClick={e => { if (t === 'select' && pa) d.picked.value = { ...picked, open: true } }}>
+    onDblClick={e => { if (t === 'select' && pa?.obj) return openArt(pa); if (t === 'select' && pa) d.picked.value = { ...picked, open: true } }}>
     <canvas ref={cv} class="raster" /><canvas ref={hd} class="raster hd" />
     <svg class="over" width={box.w} height={box.h}>
       {hits.map((h, k) => h.page === i ? h.rects.map((r, n) => R(r, cx('hit', k === d.search.value.at && 'at'), k + '-' + n)) : null)}
+      {data.annots.map(a => a.cover && <rect key={'c' + a.id + a.cover} class={'cover ' + a.cover} x={S(a.rect[0])} y={S(a.rect[1])} width={S(a.rect[2] - a.rect[0])} height={S(a.rect[3] - a.rect[1])} rx="3" style={{ '--c': a.color || '#ffd83d' }} />)}
       {selRects.map((r, k) => R(r, 'sel', 's' + k))}{sp && R(sp, 'spoken', 'sp')}
       {st.gridSnap && isShape(t) && <><defs><pattern id={'g' + i} width={S(st.grid)} height={S(st.grid)} patternUnits="userSpaceOnUse"><path class="grid-line" d={`M${S(st.grid)} 0H0V${S(st.grid)}`} /></pattern></defs><rect width={box.w} height={box.h} fill={`url(#g${i})`} /></>}
       {draft && <Draft d={draft} S={S} R={R} st={st} t={t} g={placing.value} />}
@@ -293,7 +318,7 @@ function SelectionBar({ d, r, top, S, box }) {
   </Bar>
 }
 const NAMES = { Text: 'Note', FreeText: 'Text box', StrikeOut: 'Strikethrough', Square: 'Rectangle', Circle: 'Ellipse', PolyLine: 'Polyline', Ink: 'Drawing', Redact: 'Redaction', Caret: 'Insert text', FileAttachment: 'Attached file' }
-export const annotName = a => a.measure ? 'Measurement' : a.count !== undefined ? `Number ${a.count}` : a.callout ? 'Callout' : a.pen === 'marker' ? 'Highlighter' : NAMES[a.type] || a.type
+export const annotName = a => a.cover ? 'Cover' : a.obj ? { plot: 'Graph', tex: 'Equation', chart: 'Chart' }[JSON.parse(a.obj).kind] || 'Drawing' : a.measure ? 'Measurement' : a.count !== undefined ? `Number ${a.count}` : a.callout ? 'Callout' : a.pen === 'marker' ? 'Highlighter' : NAMES[a.type] || a.type
 function AnnotBar({ d, a, S, box, open, all }) {
   const [note, setNote] = useState(!!open), [more, setMore] = useState(false), up = guard(props => d.do('updateAnnot', { page: a.page, id: a.id, props })), del = guard(async () => { d.picked.value = null; await d.do('deleteAnnot', { page: a.page, id: a.id }) }), ta = useRef(), free = a.type === 'FreeText'
   useEffect(() => { if (open) setNote(true) }, [open]); useEffect(() => { if (note) setTimeout(() => ta.current?.focus(), 30) }, [note])
@@ -303,7 +328,7 @@ function AnnotBar({ d, a, S, box, open, all }) {
   return <Bar r={a.rect} S={S} box={box} class={note || more ? 'tall' : ''}>
     <div class="row">
       {(a.type !== 'Stamp' || a.count !== undefined) && <Swatches value={free ? a.font.color : a.color} onChange={c => up(free ? { font: { color: c } } : { color: c, ...(a.ends?.end === 'ClosedArrow' ? { fill: c } : {}) })} list={['#111111', '#e03131', '#ffd83d', '#2f9e44', '#1c7ed6']} />}
-      {a.type === 'FileAttachment' && <Btn icon="download" label={a.file} tip="Save the attached file" onClick={guard(async () => saveBytes(await engine('attachedFile', { doc: d.id, page: a.page, id: a.id }), a.file || 'file', d))} />}{!/^(Text|Caret|FileAttachment|Stamp)$/.test(a.type) && <Btn icon="settings" tip="Appearance" on={more} onClick={() => { setMore(!more); setNote(false) }} />}<Btn icon={free ? 'edit' : 'note'} tip={free ? 'Edit text' : 'Comment'} on={note} onClick={() => { if (note) save(); setNote(!note); setMore(false) }} />
+      {a.obj && <Btn icon="edit" label="Edit" tip="Change this graph, equation or chart" onClick={() => openArt(a)} />}{a.type === 'FileAttachment' && <Btn icon="download" label={a.file} tip="Save the attached file" onClick={guard(async () => saveBytes(await engine('attachedFile', { doc: d.id, page: a.page, id: a.id }), a.file || 'file', d))} />}{!/^(Text|Caret|FileAttachment|Stamp)$/.test(a.type) && <Btn icon="settings" tip="Appearance" on={more} onClick={() => { setMore(!more); setNote(false) }} />}<Btn icon={free ? 'edit' : 'note'} tip={free ? 'Edit text' : 'Comment'} on={note} onClick={() => { if (note) save(); setNote(!note); setMore(false) }} />
       <Btn icon="trash" tip="Delete" keys="Del" onClick={del} /><Btn icon="more" tip="More" onClick={e => { const r = e.currentTarget.getBoundingClientRect(); marksMenu(d, { x: r.left, y: r.bottom + 6, page: a.page, annot: a, marks: true }) }} />
     </div>
     {more && !(a.type === 'Stamp') && <div class="col">

@@ -1,6 +1,6 @@
 import { render, options } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
-import { effect } from '@preact/signals'
+import { effect, signal } from '@preact/signals'
 import { host, engine } from './engine.js'
 import { docs, active, tool, view, panel, sheet, settings, setSettings, dark, style, setStyle, caps, guard, menu, modal } from './state.js'
 import { openFile, openPaths, closeAll, offerRecovery } from './actions.js'
@@ -12,7 +12,11 @@ import { Organize } from './organize.jsx'
 import { Sheet } from './sheet.jsx'
 import { Modal } from './dialogs.jsx'
 import { Presence, isText } from './ui.jsx'
-import { Ruler, removeMarks, nudge, pickedIds } from './marks.jsx'
+import { removeMarks, nudge, pickedIds } from './marks.jsx'
+import { Ruler } from './geometry.jsx'
+import { Studio } from './studio.jsx'
+import { note, restoreDrafts, closeNote, notes } from './write/notes.js'
+import { Beside } from './beside.jsx'
 import { dispatch, editing } from './keys.js'
 import './commands.jsx'
 import { Shortcuts } from './shortcuts.jsx'
@@ -24,15 +28,18 @@ import { afterStart } from './updates.js'
 const UNITLESS = /^(--|opacity|zIndex|fontWeight|lineHeight|flex|order|scale|aspectRatio)/, prev = options.vnode
 options.vnode = v => { const s = typeof v.type === 'string' && v.props.style; if (s && typeof s === 'object') { let o = null; for (const k in s) if (typeof s[k] === 'number' && !UNITLESS.test(k)) (o ??= { ...s })[k] = s[k] + 'px'; if (o) v.props.style = o } prev?.(v) }
 
+// The editor is a big piece of code, so it only loads when something is being written.
+let W; const writer = signal(null); const Writing = ({ n }) => { if (!writer.value) { W ??= import('./write/writer.jsx').then(m => { writer.value = m.Writer }); return null } const X = writer.value; return <X n={n} key={n.id} /> }
 function App() {
   const d = active.value, v = view.value, [drop, setDrop] = useState(false)
   useEffect(() => { let n = 0; const has = e => e.dataTransfer?.types.includes('Files'), on = { dragenter(e) { if (has(e)) { n++; setDrop(true) } }, dragleave() { n = Math.max(0, n - 1); if (!n) setDrop(false) }, dragover(e) { e.preventDefault() }, async drop(e) { e.preventDefault(); n = 0; setDrop(false); if (!has(e)) return; for (const f of [...e.dataTransfer.files]) await guard(async () => openFile({ name: f.name, path: host.pathOf(f), bytes: new Uint8Array(await f.arrayBuffer()) }))() } }; for (const k in on) addEventListener(k, on[k]); return () => { for (const k in on) removeEventListener(k, on[k]) } }, [])
   if (d && v === 'present') return <><Present d={d} /><Modal /></>
   return <div class="app"><TitleBar />
     <div class="work">{d && v !== 'compare' && <><Rail /><Panel d={d} /></>}
-      <div class="stage">{!d ? <Home /> : v === 'compare' ? <Compare /> : <><Presence show={v === 'read'} ms={1} key={'v' + d.id}><Viewer d={d} /><Ruler d={d} /><Dock d={d} /><ZoomPill d={d} /></Presence><Presence show={v === 'pages'} key={'p' + d.id}><Organize d={d} /></Presence></>}</div>
+      <div class="stage">{note.value ? <Writing n={note.value} /> : !d ? <Home /> : v === 'compare' ? <Compare /> : <><Presence show={v === 'read'} ms={1} key={'v' + d.id}><Viewer d={d} /><Ruler d={d} /><Dock d={d} /><ZoomPill d={d} /></Presence><Presence show={v === 'pages'} key={'p' + d.id}><Organize d={d} /></Presence></>}</div>
+      {d && v === 'read' && <Beside />}
       <Presence show={!!sheet.value} ms={220}><Sheet /></Presence></div>
-    <Reader /><Busy /><Toasts /><Menu /><Palette /><Shortcuts /><Modal />{drop && <div class="dropzone"><span>Drop to open</span></div>}</div>
+    <Reader /><Busy /><Toasts /><Menu /><Studio /><Palette /><Shortcuts /><Modal />{drop && <div class="dropzone"><span>Drop to open</span></div>}</div>
 }
 
 addEventListener('pointerdown', e => { if (e.button > 2 && !modal.value && !editing.value) dispatch(e, false) })
@@ -56,9 +63,9 @@ addEventListener('keydown', e => {
 
 const start = guard(async () => {
   settings.value = await host.call('settings'); if (settings.value.style) style.value = { ...style.value, ...settings.value.style }; if (!settings.value.units) { setSettings({ units: 'cm' }); const s = style.value.scale; if (s.unit === 'in' && s.per === 72) setStyle({ scale: scaleOf('cm') }) } if (settings.value.style?.penButton && !settings.value.pen) setSettings({ pen: { side: { draw: settings.value.style.penButton, tap: '' } } }); host.call('caps').then(c => { caps.value = c })
-  effect(() => { const k = dark.value; document.documentElement.dataset.theme = k ? 'dark' : 'light'; host.call('theme', settings.value.theme === 'dark' ? true : settings.value.theme === 'light' ? false : null); host.call('overlay', { color: '#00000000', symbolColor: k ? '#e8e9ea' : '#1b1c1d', height: 44 }) })
-  effect(() => { host.call('title', active.value ? `${active.value.name.value} – ClassDF` : 'ClassDF') })
-  render(<App />, document.getElementById('root')); host.on('open', openPaths); host.on('close', closeAll); const files = await host.call('ready'); await offerRecovery(); await openPaths(files); await afterStart()
+  effect(() => { const k = dark.value; document.documentElement.dataset.theme = k ? 'dark' : 'light'; settings.value.light ? document.documentElement.dataset.light = '1' : delete document.documentElement.dataset.light; host.call('theme', settings.value.theme === 'dark' ? true : settings.value.theme === 'light' ? false : null); host.call('overlay', { color: '#00000000', symbolColor: k ? '#e8e9ea' : '#1b1c1d', height: 44 }) })
+  effect(() => { const x = active.value ?? note.value; host.call('title', x ? `${x.name.value} – ClassDF` : 'ClassDF') })
+  render(<App />, document.getElementById('root')); host.on('open', openPaths); host.on('close', async () => { for (const n of [...notes.value]) if (!await closeNote(n)) return; closeAll() }); const files = await host.call('ready'); await offerRecovery(); restoreDrafts(); await openPaths(files); await afterStart()
 })
-start(); window.classdf = { docs, active, engine, style } // handy in the developer tools, and used by the end-to-end tests
+start(); window.classdf = { docs, active, engine, style, notes, note } // handy in the developer tools, and used by the end-to-end tests
 window.addEventListener('unhandledrejection', e => { if (e.reason?.code !== 'CANCELLED') console.error(e.reason) })

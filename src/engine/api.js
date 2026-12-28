@@ -37,6 +37,10 @@ const attachments = d => { try { return Object.entries(d.pdf.getEmbeddedFiles())
 // Mutations: [label, pages touched (null = structure changed), work]
 const mut = (label, pagesOf, fn, extra, light) => a => { const d = D(a.doc), pg = pagesOf ? pagesOf(a, d) : null, r = d.op(label, pg, () => fn(d, a), { group: a.group, light }); return d.state({ changed: pg, result: r, ...(pg ? {} : { pages: d.sizes() }), ...extra?.(d) }) }
 // Changes to annotations only: other cached descriptions on the page stay valid.
+/* Say which part of the page a change touched, so only that part is drawn again: a pen stroke on a big scan should
+   not cost a whole new page. */
+const boxOf = (d, page, ids) => { const l = A.listAnnots(d, page).filter(a => ids.includes(a.id) || ids.includes(a.replyTo)); return l.reduce((b, a) => C.union(b, a.rect), null) }
+const patched = fn => a => { const d = D(a.doc), ids = a.ids ?? (a.id !== undefined ? [a.id] : []), was = boxOf(d, a.page, ids), r = fn(a), now = boxOf(d, a.page, typeof r.result === 'number' ? [...ids, r.result] : r.result?.id ? [...ids, r.result.id] : ids), b = was && now ? C.union(was, now) : was || now; return b ? { ...r, patch: b } : r }
 const note = (label, fn, pagesOf = one) => mut(label, pagesOf, fn, undefined, true)
 const one = a => [a.page], many = a => a.pages, outlineOf = d => ({ outline: P.outlineTree(d.pdf) })
 // Ink for a whole page in one buffer, so thousands of strokes cross to the interface quickly.
@@ -70,6 +74,7 @@ export const api = {
     return { ...info(d), converted: !isPdf }
   },
   blank({ w = 595.28, h = 841.89, name = 'Untitled.pdf', count = 1, paper }) { const p = new C.mupdf.PDFDocument(); for (let i = 0; i < count; i++) P.blank(p, -1, w, h); if (paper) { const t = new C.Doc(0, p, name); t.op('Paper', null, () => { for (let i = 0; i < count; i++) setPaper(t, i, paper) }) } const b = C.bytesOf(p.saveToBuffer('')); const r = api.open({ bytes: b, name }); D(r.id).savedRev = -1; return { ...r, dirty: true } },
+  tidy() { C.mupdf.shrinkStore(10) },
   close({ doc }) { const d = docs.get(doc); if (d) { d.invalidate(); docs.delete(doc); d.pdf.destroy(); C.mupdf.emptyStore() } },
   info: ({ doc }) => info(D(doc)),
   save({ doc, ...o }) { return finish(D(doc), o) },
@@ -87,23 +92,26 @@ export const api = {
   layer: ({ doc, page }) => { const d = D(doc); const annots = A.listAnnots(d, page), ink = pack(annots); return { annots, ink, links: A.links(d, page), fields: F.fields(d, page) } },
   comments: ({ doc }) => { const d = D(doc); return range(d).flatMap(i => { const a = d.pdf.findPage(i).get('Annots'); return a.isArray() && a.length ? A.listAnnots(d, i).map(({ ink, ...x }) => x) : [] }) },
 
-  addAnnot({ doc, page, annot, group }) { const d = D(doc), ink = annot.type !== 'FreeText', id = d.op('Add annotation', [page], () => A.addAnnot(d, page, annot), { light: true, ink, group }); return d.state({ changed: [page], result: id, ink }) },
+  addAnnot: patched(({ doc, page, annot, group }) => { const d = D(doc), ink = annot.type !== 'FreeText', id = d.op('Add annotation', [page], () => A.addAnnot(d, page, annot), { light: true, ink, group }); return d.state({ changed: [page], result: id, ink }) }),
   addAnnots: note('Add annotations', (d, a) => a.items.map(x => A.addAnnot(d, x.page, x.annot)), a => [...new Set(a.items.map(x => x.page))]),
   // A stroke that became a shape: undoing once brings back the stroke as it was drawn.
-  addSnapped({ doc, page, ink, shape }) { const d = D(doc); let id = d.op('Draw', [page], () => A.addAnnot(d, page, ink), { light: true, ink: true }); id = d.op('Straighten', [page], () => { A.deleteAnnot(d, page, id); return A.addAnnot(d, page, shape) }, { light: true, ink: true }); return d.state({ changed: [page], result: id, ink: true }) },
+  addSnapped: patched(({ doc, page, ink, shape }) => { const d = D(doc); let id = d.op('Draw', [page], () => A.addAnnot(d, page, ink), { light: true, ink: true }); id = d.op('Straighten', [page], () => { A.deleteAnnot(d, page, id); return A.addAnnot(d, page, shape) }, { light: true, ink: true }); return d.state({ changed: [page], result: id, ink: true }) }),
   // Scribbling over marks rubs them out. Undoing once brings them back with the scribble, in case it was meant as a drawing.
-  scratch({ doc, page, ink }) { const d = D(doc), h = A.scratchHits(d, page, ink.ink[0]), id = d.op('Draw', [page], () => A.addAnnot(d, page, ink), { light: true, ink: true }); if (h) d.op('Scratch out', [page], () => { A.deleteAnnot(d, page, id); A.scratch(d, page, h) }, { light: true, ink: true }); return d.state({ changed: [page], result: h ? { gone: h.list.length } : { id }, ink: true }) },
-  updateAnnot: note('Edit annotation', (d, a) => { for (const id of a.ids ?? [a.id]) A.updateAnnot(d, a.page, id, a.props) }),
+  scratch({ doc, page, ink }) { const d = D(doc), h = A.scratchHits(d, page, ink.ink[0]), was = h && boxOf(d, page, h.list.map(x => x.e.id)), id = d.op('Draw', [page], () => A.addAnnot(d, page, ink), { light: true, ink: true }); if (h) d.op('Scratch out', [page], () => { A.deleteAnnot(d, page, id); A.scratch(d, page, h) }, { light: true, ink: true }); return d.state({ changed: [page], result: h ? { gone: h.list.length } : { id }, ink: true, patch: was ?? boxOf(d, page, [id]) }) },
+  updateAnnot: patched(note('Edit annotation', (d, a) => { for (const id of a.ids ?? [a.id]) A.updateAnnot(d, a.page, id, a.props) })),
+  setArt: patched(note('Change drawing', (d, a) => A.setArt(d, a.page, a.id, a))),
+  // Tap a cover to see the answer. This only changes what is on screen, never the file.
+  lift({ doc, page, ids, up }) { const d = D(doc), l = A.listAnnots(d, page).filter(a => a.cover && (!ids || ids.includes(a.id))); for (const a of l) { up ? d.lifted.add(a.id) : d.lifted.delete(a.id); d.annots.delete(a.id) } d.invalidate(page, true); return d.state({ changed: [page], ink: true, patch: l.reduce((b, a) => C.union(b, a.rect), null) ?? undefined, result: l.length }) },
   setStatus: note('Set status', (d, a) => A.setStatus(d, a.page, a.id, a.status, a.author)),
-  moveAnnot: note('Move annotation', (d, a) => { for (const id of a.ids ?? [a.id]) A.moveAnnot(d, a.page, id, a.from, a.to) }),
+  moveAnnot: patched(note('Move annotation', (d, a) => { for (const id of a.ids ?? [a.id]) A.moveAnnot(d, a.page, id, a.from, a.to) })),
   moveAnnots: note('Arrange', (d, a) => { for (const x of a.items) A.moveAnnot(d, a.page, x.id, x.from, x.to) }),
   setLine: note('Move line', (d, a) => A.setLine(d, a.page, a.id, a.line)),
   setPoints: note('Move corner', (d, a) => A.setPoints(d, a.page, a.id, a.points, a)),
   setCallout: note('Move pointer', (d, a) => A.setCallout(d, a.page, a.id, a.tip)),
-  deleteAnnot: note('Delete annotation', (d, a) => { const has = new Set(A.listAnnots(d, a.page).map(x => x.id)); for (const id of a.ids ?? [a.id]) if (!a.ids || has.has(id)) A.deleteAnnot(d, a.page, id) }),
+  deleteAnnot: patched(note('Delete annotation', (d, a) => { const has = new Set(A.listAnnots(d, a.page).map(x => x.id)); for (const id of a.ids ?? [a.id]) if (!a.ids || has.has(id)) A.deleteAnnot(d, a.page, id) })),
   restack: note('Reorder', (d, a) => A.restack(d, a.page, a.ids, a.front)),
   markReplace: note('Replace text mark', (d, a) => A.markReplace(d, a.page, a)), markInsert: note('Insert text mark', (d, a) => A.markInsert(d, a.page, a)),
-  erase({ doc, page, group, ...o }) { const d = D(doc), hits = A.eraseHits(d, page, o.path, o.radius); if (!hits.length) return d.state({ changed: [] }); d.op('Erase', [page], () => A.erase(d, page, hits, o), { group, light: true, ink: true }); return d.state({ changed: [page], ink: true }) },
+  erase({ doc, page, group, ...o }) { const d = D(doc), hits = A.eraseHits(d, page, o.path, o.radius); if (!hits.length) return d.state({ changed: [] }); const patch = hits.reduce((b, h) => C.union(b, h.rect), null); d.op('Erase', [page], () => A.erase(d, page, hits, o), { group, light: true, ink: true }); return d.state({ changed: [page], ink: true, patch }) },
   copyAnnots: ({ doc, page, ids }) => A.copyAnnots(D(doc), page, ids), clipInfo: () => A.clipInfo(),
   pasteAnnots: note('Paste', (d, a) => A.pasteAnnots(d, a.page, a)),
   repeatAnnots: note('Repeat on pages', (d, a) => { A.copyAnnots(d, a.from, a.ids); for (const i of a.pages) if (i !== a.from) A.pasteAnnots(d, i) }, a => a.pages),
@@ -120,7 +128,6 @@ export const api = {
   finalPdf: ({ doc }) => { const p = D(doc).clone(); p.bake(true, true); return C.bytesOf(p.saveToBuffer(C.SAVE)) },
   xoppInfo: async ({ bytes }) => XO.xoppPdf(await XO.readXopp(bytes)), fromXopp: async ({ bytes, base }) => XO.fromXopp(await XO.readXopp(bytes), base),
   annotImage: ({ doc, page, id, ids, scale }) => A.annotImage(D(doc), page, ids ?? [id], scale),
-  hideAnnot({ doc, page, id, hidden }) { const d = D(doc); A.findAnnot(d, page, id).setHiddenForEditing(hidden); d.lists.delete(page) },
   addLink: mut('Add link', one, (d, a) => A.addLink(d, a.page, a.rect, a)),
   editLink: mut('Edit link', one, (d, a) => A.editLink(d, a.page, a.index, a)),
   flatten: mut('Flatten', null, (d, a) => { d.pdf.bake(a.annots !== false, a.fields !== false) }),

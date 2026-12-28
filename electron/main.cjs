@@ -1,9 +1,12 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, nativeTheme, session, Menu, clipboard, ClipboardItem } = require('electron')
 const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), { pathToFileURL } = require('url'), { execFile } = require('child_process'), crypto = require('crypto')
-const fonts = require('./fonts.cjs'), sig = require('./sign.cjs'), updates = require('./update.cjs')
+const fonts = require('./fonts.cjs'), sig = new Proxy({}, { get: (_, k) => require('./sign.cjs')[k] }), updates = require('./update.cjs')
 
-const UI = path.join(__dirname, 'ui')
+const UI = path.join(__dirname, 'ui'), ai = () => require('./ai.cjs')
+app.on('will-quit', () => ai().stop())
 protocol.registerSchemesAsPrivileged([{ scheme: 'classdf', privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true, stream: true } }])
+app.commandLine.appendSwitch('js-flags', '--expose-gc') // lets the interface return memory when it goes quiet
+const tidy = (() => { let t = 0; require('v8').setFlagsFromString('--expose-gc'); const gc = require('vm').runInNewContext('gc'); return () => { clearTimeout(t); t = setTimeout(gc, 1500) } })()
 if (process.platform === 'linux') app.commandLine.appendSwitch('enable-speech-dispatcher') // system voices for Read aloud
 if (!app.requestSingleInstanceLock()) app.quit()
 const OPENABLE = /\.(pdf|classdf|png|jpe?g|webp|gif|bmp|tiff?|svg|epub|cbz|fb2|txt|md|html?|docx?|rtf|odt|xlsx?|ods|csv|pptx?|odp|xopp|xoj)$/i
@@ -12,7 +15,9 @@ const pdfArgs = argv => argv.slice(1).filter(a => !a.startsWith('-') && OPENABLE
 
 // First start under the new name: bring over settings from when the app was called Folio. The old folder is left alone.
 { const now = app.getPath('userData'), was = path.join(path.dirname(now), 'Folio', 'settings.json'), to = path.join(now, 'settings.json'); if (!process.env.CLASSDF_TEST_DATA && path.basename(now) === 'ClassDF' && !fs.existsSync(to) && fs.existsSync(was)) try { fs.mkdirSync(now, { recursive: true }); fs.copyFileSync(was, to) } catch { } }
-const store = { file: () => path.join(app.getPath('userData'), 'settings.json'), get() { try { return JSON.parse(fs.readFileSync(this.file(), 'utf8')) } catch { return {} } }, set(p) { const v = { ...this.get(), ...p }; fs.mkdirSync(path.dirname(this.file()), { recursive: true }); fs.writeFileSync(this.file(), JSON.stringify(v)); return v } }
+// Settings live in memory and reach the disk shortly after they change, so dragging a slider is not a hundred writes.
+const store = { v: null, t: 0, file: () => path.join(app.getPath('userData'), 'settings.json'), get() { if (!this.v) try { this.v = JSON.parse(fs.readFileSync(this.file(), 'utf8')) } catch { this.v = {} } return this.v }, set(p) { this.v = { ...this.get(), ...p }; this.t ||= setTimeout(() => this.flush(), 300); return this.v }, flush() { if (!this.t) return; clearTimeout(this.t); this.t = 0; try { const f = this.file(), t = f + '.tmp'; fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(t, JSON.stringify(this.v)); fs.renameSync(t, f) } catch { } } }
+app.on('will-quit', () => store.flush())
 const recoveryDir = () => path.join(app.getPath('userData'), 'recovery')
 const tmp = async () => fsp.mkdtemp(path.join(os.tmpdir(), 'classdf-'))
 const drop = d => fsp.rm(d, { recursive: true, force: true, maxRetries: 3 }).catch(() => { })
@@ -69,7 +74,8 @@ async function officeToPdf(name, bytes) {
   } finally { drop(dir) }
 }
 
-const TYPE = { pdf: 'PDF', classdf: 'ClassDF file', xopp: 'Xournal++ notes' }
+const vaults = require('./vault.cjs'), NOTE_CSS = `body{font:11pt/1.5 Calibri,Carlito,"Segoe UI","Noto Sans",sans-serif;color:#1b1c1d;margin:0;overflow-wrap:anywhere}h1{font-size:19pt;margin:.7em 0 .35em}h2{font-size:15pt;margin:.9em 0 .3em}h3{font-size:12.5pt;margin:.9em 0 .3em}h1:first-child{margin-top:0}p{margin:0 0 .65em}p:empty::before{content:"\\00a0"}h1,h2,h3{break-after:avoid;line-height:1.25}img{max-width:100%;height:auto}table{border-collapse:collapse;width:calc(100% - 2px);margin:.5em 1px 1em}td,th{border:1px solid #b9bec5;padding:4px 8px;text-align:left;vertical-align:top}th{background:#eef1f5}td p,th p,li p{margin:0}tr,img{break-inside:avoid}blockquote{margin:.6em 0;padding-left:14px;border-left:3px solid #c9ced4;color:#444}pre{background:#f3f4f6;padding:10px 12px;border-radius:6px;white-space:pre-wrap;font:9.5pt/1.45 Consolas,"Liberation Mono",monospace}code{font-family:Consolas,"Liberation Mono",monospace;font-size:.92em;background:#eef0f2;padding:1px 4px;border-radius:3px}pre code{background:none;padding:0}hr{border:0;border-top:1px solid #b5bac0;margin:1.2em 0}mark{background:#fff3a3;color:inherit}div[data-tex]{text-align:center;margin:.8em 0}[data-tex] svg{max-width:100%}a{color:#1c5fd9}ul[data-type=taskList]{list-style:none;padding-left:4px}ul[data-type=taskList] li{display:flex;gap:8px}li.yes::before{content:"☑"}li.no::before{content:"☐"}`
+const TYPE = { md: 'Markdown', docx: 'Word document', pdf: 'PDF', classdf: 'ClassDF file', xopp: 'Xournal++ notes' }
 const filters = { pdf: [{ name: 'PDF', extensions: ['pdf', 'classdf'] }], open: [{ name: 'Documents and images', extensions: 'pdf classdf png jpg jpeg webp gif bmp tif tiff svg epub cbz fb2 txt md html htm docx doc rtf odt xlsx xls ods csv pptx ppt odp xopp xoj'.split(' ') }, { name: 'PDF', extensions: ['pdf'] }, { name: 'All files', extensions: ['*'] }], image: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'tif', 'tiff'] }], cert: [{ name: 'Certificates', extensions: ['p12', 'pfx'] }], data: [{ name: 'Form data', extensions: ['json', 'fdf', 'csv'] }], comments: [{ name: 'Comments', extensions: ['xfdf', 'xml'] }], any: [{ name: 'All files', extensions: ['*'] }] }
 let marks = null
 const readFile = async p => ({ path: p, name: path.basename(p), bytes: new Uint8Array(await fsp.readFile(p)), mtime: fs.statSync(p).mtimeMs })
@@ -90,7 +96,15 @@ const api = {
   reveal: p => shell.showItemInFolder(p),
   external(u) { if (/^(https?|mailto):/i.test(u)) shell.openExternal(u) },
   office: ({ name, bytes }) => officeToPdf(name, bytes),
+  mtime: p => { try { return fs.statSync(p).mtimeMs } catch { return 0 } },
+  vault: dir => vaults.list(dir), vaultSearch: ({ dir, q }) => vaults.search(dir, q),
+  async newNote({ dir, name }) { const safe = name.split('/').map(s => s.replace(/[\\:*?"<>|]/g, ' ').replace(/^\.+/, '').trim()).filter(Boolean).join('/') || 'Untitled', f = path.join(dir, safe + '.md'); if (!f.startsWith(path.resolve(dir) + path.sep)) throw new Error('That name cannot be used.'); await fsp.mkdir(path.dirname(f), { recursive: true }); if (!fs.existsSync(f)) await fsp.writeFile(f, ''); return f },
+  async notePdf({ html, size, land, margin, numbers, md }) {
+    const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false, partition: 'note-' + crypto.randomUUID() } }), dir = await tmp(), m = (md ? 20 : margin) / 25.4
+    try { const f = path.join(dir, 'x.html'); await fsp.writeFile(f, `<!doctype html><meta charset="utf-8"><style>${NOTE_CSS}</style>${html}`); await w.loadFile(f); return await w.webContents.printToPDF({ printBackground: true, landscape: !!land, pageSize: size || 'A4', margins: { top: m, bottom: m, left: m, right: m }, displayHeaderFooter: !!numbers, headerTemplate: '<span></span>', footerTemplate: '<div style="width:100%;text-align:center;font:9pt Calibri,sans-serif;color:#555"><span class="pageNumber"></span></div>', generateTaggedPDF: true, generateDocumentOutline: true }) } finally { w.destroy(); drop(dir) }
+  },
   web: ({ url, landscape, size }) => { if (!/^https?:\/\//i.test(url)) throw new Error('Enter a web address that starts with http:// or https://'); return htmlToPdf({ url, landscape, size, scripts: true }) },
+  aiFind: () => ai().find(), aiCheck: o => ai().check(o), aiStop: () => ai().stop(), aiRun: o => { let t = 0, last = ''; const send = () => { t = 0; if (!win.isDestroyed()) win.webContents.send('ai-text', last) }; return ai().run(o, s => { last = s; t ||= setTimeout(send, 90) }).finally(() => clearTimeout(t)) },
   updateCheck: () => updates.check(),
   updateGet: () => updates.download(p => win.webContents.send('update-progress', p)),
   async updateInstall() { const r = await updates.install(); if (r.command) return r; allowClose = true; if (r.restart) app.relaunch({ execPath: r.restart, args: [] }); setTimeout(() => app.quit(), 150); return {} },
@@ -125,7 +139,7 @@ const api = {
   },
   fullscreen: on => win.setFullScreen(on), close() { allowClose = true; win.close() }, title: t => win.setTitle(t)
 }
-ipcMain.handle('classdf', async (e, n, a) => { try { if (e.sender !== win?.webContents || !Object.hasOwn(api, n)) throw new Error('Not allowed'); return await api[n](...a) } catch (x) { return { __error: x.message || String(x), code: x.code } } })
+ipcMain.handle('classdf', async (e, n, a) => { try { if (e.sender !== win?.webContents || !Object.hasOwn(api, n)) throw new Error('Not allowed'); if (/^(read|write|pick|recover|saveAs|office|web|sign|printPages|paste)/.test(n)) tidy(); return await api[n](...a) } catch (x) { return { __error: x.message || String(x), code: x.code } } })
 
 const MIME = { html: 'text/html', js: 'text/javascript', css: 'text/css', wasm: 'application/wasm', svg: 'image/svg+xml', png: 'image/png', gz: 'application/gzip', woff2: 'font/woff2' }
 function serve(req) {

@@ -39,7 +39,7 @@ function describe(doc, i, a, id) {
     font: da ? { name: da.font, size: da.size, color: da.color.length ? hex(da.color) : '#000000' } : undefined, align: type === 'FreeText' ? a.getQuadding() : undefined,
     dash: a.hasBorder() ? safe(() => a.getBorderDashPattern(), []) : undefined, replyTo: irt.isDictionary() ? irt.asIndirect() : null, group: irt.isDictionary() && str(o.get('RT')) === 'Group',
     status: old === 'Done' ? 'Completed' : old || null, state: type === 'Text' && irt.isDictionary() ? str(o.get('State')) || undefined : undefined,
-    measure: str(o.get(tag(o, 'Measure'))) || null, count: o.get(tag(o, 'Count')).isNumber() ? o.get(tag(o, 'Count')).asNumber() : undefined,
+    measure: str(o.get(tag(o, 'Measure'))) || null, obj: str(o.get('CdfObj')) || undefined, cover: str(o.get('CdfCover')) ? (doc.lifted.has(id) ? 'open' : 'shut') : undefined, count: o.get(tag(o, 'Count')).isNumber() ? o.get(tag(o, 'Count')).asNumber() : undefined,
     pen: type === 'Ink' && (str(o.get('IT')) === 'InkHighlight') ? 'marker' : undefined, ink: type === 'Ink' ? readInk(o, a, scaleOf(doc, i)) : undefined,
     callout: cl.length ? cl.map(q => pt(T, q[0], q[1])) : undefined, box: cl.length ? a.getRect() : undefined, file: type === 'FileAttachment' ? safe(() => doc.pdf.getFilespecParams(o.get('FS')).filename, '') || a.getContents() : undefined
   }
@@ -177,14 +177,15 @@ export function addAnnot(doc, i, d) {
   if (d.points) a.setVertices(d.points)
   if (d.type === 'FreeText') { a.setDefaultAppearance('Helv', 12, [0]); a.setBorderWidth(0); if (d.callout) placeCallout(a, d.rect, d.callout) }
   applyProps(a, d)
-  if (d.image) {
+  if (d.cover) o.put('CdfCover', pdf.newString('1'))
+  if (d.art) { artStamp(a, d.rect, d.art); o.put('CdfObj', pdf.newString(JSON.stringify(d.obj ?? {}))) } else if (d.image) {
     const img = new mupdf.Image(d.image); a.setStampImage(img); a.setRect(d.rect)
   } else if (d.count !== undefined) { numberStamp(a, d); o.put(tag(o, 'Count'), d.count) } else if (d.type === 'Stamp' && d.label) rubberStamp(a, d)
   if (d.type === 'Stamp' && d.opacity < 1) fade(doc, o, d.opacity)
   if (d.measure) o.put(tag(o, 'Measure'), pdf.newString(d.measure))
   if (d.replyTo) { o.put('IRT', pdf.newIndirect(d.replyTo)); if (d.group) o.put('RT', pdf.newName('Group')); else a.setFlags(a.getFlags() | 2) }
   const now = new Date(); a.setCreationDate(now); a.setModificationDate(now); a.setFlags(a.getFlags() | 4)
-  if (!(d.image || d.label || d.count !== undefined)) redraw(a)
+  if (!(d.image || d.art || d.label || d.count !== undefined)) redraw(a)
   const id = idOf(a); doc.touched.add(id); if (d.type === 'Stamp') doc.pages.delete(i) // let go of the live object, or later changes on this page would redraw our artwork as a stock stamp
   return id
 }
@@ -205,6 +206,18 @@ function panelStamp(a, rect, draw) {
   draw(dev, w, h, font, t => [...t].reduce((n, ch) => n + font.advanceGlyph(font.encodeCharacter(ch), 0), 0)); dev.close()
   a.setAppearanceFromDisplayList(null, null, Matrix.identity, list); a.setRect(rect)
 }
+// Graphs, charts and equations: a drawing (see math/drawing.js) kept as real lines and letters.
+const FACES = {}, face = i => FACES[(i.bold ? 'b' : '') + (i.italic ? 'i' : '')] ??= new mupdf.Font(i.bold ? i.italic ? 'Helvetica-BoldOblique' : 'Helvetica-Bold' : i.italic ? 'Helvetica-Oblique' : 'Helvetica')
+function artStamp(a, rect, g) {
+  panelStamp(a, rect, (dev, w, h) => {
+    const RGB = mupdf.ColorSpace.DeviceRGB, m = [w / g.w, 0, 0, h / g.h, 0, 0], frame = new mupdf.Path(); frame.rect(0, 0, g.w, g.h); dev.clipPath(frame, false, m)
+    for (const i of g.items) {
+      if (i.d) { const p = new mupdf.Path(); for (const [c, ...v] of i.d) c === 'M' ? p.moveTo(...v) : c === 'L' ? p.lineTo(...v) : c === 'C' ? p.curveTo(...v) : p.closePath(); const al = i.opacity ?? 1; if (i.fill) dev.fillPath(p, false, m, RGB, rgb(i.fill), al); if (i.stroke) dev.strokePath(p, new mupdf.StrokeState({ lineCap: i.cap === 'butt' ? 'Butt' : 'Round', lineJoin: 'Round', lineWidth: i.width ?? 1, miterLimit: 10, ...(i.dash ? { dashes: i.dash, dashPhase: 0 } : {}) }), m, RGB, rgb(i.stroke), al) }
+      else { const f = face(i), t = new mupdf.Text(), wide = [...i.text].reduce((n, ch) => n + f.advanceGlyph(f.encodeCharacter(ch), 0), 0) * i.size; t.showString(f, [i.size, 0, 0, -i.size, i.x - (i.anchor === 'middle' ? wide / 2 : i.anchor === 'end' ? wide : 0), i.y], i.text); dev.fillText(t, m, RGB, rgb(i.color || '#111111'), i.opacity ?? 1) }
+    } dev.popClip()
+  }); a.setContents('')
+}
+export function setArt(doc, i, id, { art, obj, rect }) { const a = findAnnot(doc, i, id), o = a.getObject(); doc.touched.add(id); o.delete(tag(o, 'Art')); artStamp(a, rect ?? a.getRect(), art); o.put('CdfObj', doc.pdf.newString(JSON.stringify(obj))); doc.pages.delete(i) }
 function numberStamp(a, d) {
   panelStamp(a, d.rect, (dev, w, h, font, width) => {
     const RGB = mupdf.ColorSpace.DeviceRGB, c = rgb(d.color ?? '#e03131'), r = Math.min(w, h) / 2 - 0.5, k = 0.5523 * r, x = w / 2, y = h / 2, p = new mupdf.Path()

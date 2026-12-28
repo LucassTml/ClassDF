@@ -4,7 +4,7 @@ import { commands, keysOf, isCustom, bind, unbind, reset, resetAll, comboOf, com
 import { settings, style, ask, modal } from './state.js'
 import { Btn, Icon, Seg, cx } from './ui.jsx'
 
-const ORDER = ['Pens and drawing', 'Shapes and measuring', 'Comments', 'Edit', 'View', 'File', 'Forms and signing', 'More tools']
+const ORDER = ['Pens and drawing', 'Shapes and measuring', 'Math', 'Comments', 'Edit', 'View', 'File', 'Forms and signing', 'More tools']
 const here = c => !c.id.startsWith('ink:') || !!style.value.pens[+c.id[4]] // only pens that exist
 export function Shortcuts() {
   const e = editing.value, ref = useRef(), [rec, setRec] = useState(null), [q, setQ] = useState(''), [note, setNote] = useState(null), tab = e?.tab

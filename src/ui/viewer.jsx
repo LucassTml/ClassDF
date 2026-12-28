@@ -88,7 +88,7 @@ export function Viewer({ d }) {
     el.addEventListener('pointerdown', down, true); addEventListener('pointermove', move, true); addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true)
     return () => { el.removeEventListener('pointerdown', down, true); removeEventListener('pointermove', move, true); removeEventListener('pointerup', up, true); removeEventListener('pointercancel', up, true); cancelAnimationFrame(raf) }
   }, [d])
-  const from = vp.top - vp.h * 0.8, noting = /^(ink|marker|eraser|lasso|space)$/.test(tool.value), end = L.box.at(-1), room = noting ? 90 : 0, to = vp.top + vp.h * 1.8
+  const from = vp.top - vp.h * 0.4, noting = /^(ink|marker|eraser|lasso|space)$/.test(tool.value), end = L.box.at(-1), room = noting ? 90 : 0, to = vp.top + vp.h * 1.5
   return <div class="viewer" ref={ref} data-tool={tool.value} data-tint={settings.value.tint === 'custom' ? isDark(settings.value.tintColor) ? 'custom-dark' : 'custom' : settings.value.tint || 'none'} style={{ '--page': settings.value.tintColor || '#fff8e6' }} tabIndex={0} onPointerDown={pan} aria-label={d.name.value}>
     <div class="sheet-space" style={{ width: L.W, height: L.H + room }}>
       {L.box.map((b, i) => b.y + b.h > from && b.y < to ? <Page key={i} d={d} i={i} box={b} scale={scale} vp={vp} near={b.y + b.h > vp.top - 40 && b.y < vp.top + vp.h + 40} /> : null)}

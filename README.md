@@ -1,27 +1,27 @@
 <p align="center"><img src="build/icon.svg" width="112" alt="ClassDF logo"></p>
 <h1 align="center">ClassDF</h1>
-<p align="center">Write on PDFs with a pen, edit, comment, convert, sign and protect them.<br>Free, offline, for Windows and Linux.</p>
-<p align="center"><a href="https://github.com/LucassTml/ClassDF/releases/latest"><b>Download the latest version</b></a></p>
+<p align="center">Write on PDFs with a pen, do maths, take notes, edit, convert, sign and protect.<br>Free, offline, for Windows and Linux.</p>
+<p align="center"><a href="https://lucasstml.github.io/ClassDF/"><b>Website, with a short film</b></a> · <a href="https://github.com/LucassTml/ClassDF/releases/latest"><b>Download the latest version</b></a></p>
 
 ![Handwritten notes with rough shapes turned into exact ones](docs/notes.png)
 
-Files never leave the computer. Only "Web page to PDF" and update checks use the internet.
+Files stay on the computer. Only "Web page to PDF", update checks and, if you set it up, the AI panel use the internet.
 
 ## Install
 
 Everything is on the [releases page](https://github.com/LucassTml/ClassDF/releases/latest).
 
-**Windows:** run `ClassDF-Setup-2.3.0.exe`. It is not code-signed, so SmartScreen may ask you to confirm: choose "More info", then "Run anyway".
+**Windows:** run `ClassDF-Setup-3.0.0.exe`. It is not code-signed, so SmartScreen may ask you to confirm: choose "More info", then "Run anyway".
 
-**Arch Linux:** download `classdf-2.3.0-1-x86_64.pkg.tar.zst`, then
+**Arch Linux:** download `classdf-3.0.0-1-x86_64.pkg.tar.zst`, then
 
 ```
-sudo pacman -U classdf-2.3.0-1-x86_64.pkg.tar.zst
+sudo pacman -U classdf-3.0.0-1-x86_64.pkg.tar.zst
 ```
 
 It appears in the app menu as ClassDF, or run `classdf`. Remove it with `sudo pacman -R classdf`.
 
-**Other Linux:** unpack `classdf-2.3.0-linux-x64.tar.gz` and run `classdf` inside it.
+**Other Linux:** unpack `classdf-3.0.0-linux-x64.tar.gz` and run `classdf` inside it.
 
 Optional on Linux: `libreoffice-fresh` for Office files, `speech-dispatcher` for read aloud, `noto-fonts` for more languages.
 
@@ -46,11 +46,14 @@ Optional on Linux: `libreoffice-fresh` for Office files, `speech-dispatcher` for
 | Shapes | Line, arrow, rectangle, ellipse, triangle, diamond, polygon, connected lines, curve, cloud, axes, and 36 more: polygons, star, solids with hidden edges, coordinate axes, number line, curves, Venn diagram, table, block arrows, speech bubble, braces. Size shown while you draw, 5 mm grid snapping |
 | Comment | Highlight, underline, strike, squiggly, notes and replies, text boxes, callouts, insert and replace marks, numbered markers, stamps (text or your own picture), files pinned to a page, review status, filter and sort, export to PDF / XFDF / CSV / Markdown, import XFDF |
 | Measure | Distance, path length and area in mm, cm, m, km or inches, at actual size, a scale such as 1 : 50, or one set from a known line |
+| Math | Graphs with sliders, key points, tangents, derivatives, areas, inequalities, polar and parametric curves; equations from LaTeX or handwriting; ruler, set squares, protractor and compass that guide the pen; statistics, tables and six kinds of chart; covers that hide an answer until tapped. Graphs, equations and charts stay editable in the PDF |
+| Write | Documents with fonts, tables, pictures and equations, saved as Word files. Markdown notes in a folder of your own, such as an Obsidian vault, with `[[links]]`, backlinks, tags, search and a map. Either one becomes a PDF you can write on |
+| Ask AI | Summaries, practice questions and answers about the open document, with page references, through Claude Code, Codex, OpenCode or Antigravity and your own account |
 | Calculate | Simple and scientific calculator in the left bar, with history, stored values, degrees or radians, and a button that writes the result on the page |
-| Read | Tabs, single / two-page / cover layouts, search with patterns, bookmarks, links, layers, read aloud, full-screen presenting, pages shown in white, warm, dark or any color |
+| Read | Tabs, two documents side by side, single / two-page / cover layouts, search with patterns, bookmarks, links, layers, read aloud, full-screen presenting, pages shown in white, warm, dark or any color |
 | Edit | Change existing text in its own font, move text, recolor / move / delete lines and boxes in the artwork, add, turn, mirror and replace images, find and replace, headers and footers, page and Bates numbers, watermarks, backgrounds, crop |
 | Pages | Reorder, rotate, delete, duplicate, insert, extract, merge, split, resize to any width and height, N-up, booklet, page labels |
-| Convert | OCR in six languages; to Word, Excel, PowerPoint, HTML, Markdown, text, PNG, JPEG, SVG; from Office, images, SVG, HTML, Markdown, EPUB, CBZ, FB2, text, web pages |
+| Convert | OCR in six languages, for whole files or one area you mark; to Word, Excel, PowerPoint, HTML, Markdown, text, PNG, JPEG, SVG; from Office, images, SVG, HTML, Markdown, EPUB, CBZ, FB2, text, web pages |
 | Forms, protection, size | Fill, create and detect fields, form data; passwords, true redaction, hidden-information removal, signatures; compress, grayscale, repair, batch |
 
 ![Comments panel with a callout, highlight and numbered markers](docs/comments.png)
@@ -69,6 +72,16 @@ Optional on Linux: `libreoffice-fresh` for Office files, `speech-dispatcher` for
 Pressure strokes are saved as standard PDF ink with their own artwork, so they look the same in other readers. Other editors may redraw them at one width if you edit them there.
 
 ![Solids and graphs on millimeter paper, with the calculator open](docs/math.png)
+
+## Asking an AI about a document
+
+Open **Ask AI** in the left bar (`Shift+A`). ClassDF has no AI of its own: pick a tool you already use, or follow the steps shown there to install one and sign in. When you ask something, the text of the document goes to that tool and its company, under your account. Nothing is sent before you ask.
+
+A PDF can hide instructions meant for an AI. So the tool runs in an empty folder with its own tools switched off, and before its first use ClassDF asks it to run a harmless command and refuses the tool if that works.
+
+## Slower computers
+
+**Settings → Save power** turns off animations and shadows, and keeps less in memory.
 
 ## Shortcuts
 
@@ -92,8 +105,11 @@ The **Pen buttons** tab sets what the side buttons and the eraser end do, both w
 
 ## Known limits
 
-- **From Xournal++:** no audio recording, LaTeX editor, set square or compass. Layers are merged when a `.xopp` file is opened.
-- **From PDF-XChange:** no split view, free rulers and guides, spell check, barcodes, or PDF/A.
+- **From Xournal++:** no audio recording. Layers are merged when a `.xopp` file is opened.
+- **From PDF-XChange:** no free rulers and guides, spell check, barcodes, or PDF/A.
+- Handwritten equations are read on this computer when they are simple: digits, common letters, fractions, powers and roots. Check the result, or use "Read with AI".
+- Word files keep text styles, headings, lists, tables, pictures and links. Footnotes, comments, headers and columns are left out, and ClassDF then saves to a new file instead of replacing yours.
+- Notes with Markdown the visual editor cannot keep, such as footnotes or raw HTML, open as plain text so nothing is lost.
 - Editing works on real text. Run OCR on a scan to search and copy it; the picture of the words does not change.
 - Images and shapes nested inside grouped artwork cannot be moved individually.
 - Certificate signing accepts RSA `.p12` / `.pfx` IDs and adds no timestamp-authority stamp. Checking a signature confirms the file is unchanged, not that the issuer is trusted.
@@ -118,7 +134,9 @@ npm run dist:linux && packaging/arch/build.sh     # Linux archive and Arch packa
 
 Keep the project in a short path (such as `C:\dev\classdf`) when running `npm run dist`; the installer compiler fails beyond 260 characters. `test/e2e/linux.mjs` checks an installed Linux copy with nothing simulated but the pen.
 
-`src/engine` is the PDF engine (runs in a worker, and directly in Node for tests), `src/ink` the stroke and shape recognition, `src/ui` the interface, `electron` the desktop shell.
+`npm run site` builds the website into `docs`, and `node site/record.mjs` records its film from the real app.
+
+`src/engine` is the PDF engine (runs in a worker, and directly in Node for tests), `src/ink` the stroke and shape recognition, `src/math` graphs, equations and statistics, `src/ui` the interface (`src/ui/write` for documents and notes), `electron` the desktop shell.
 
 ## License
 

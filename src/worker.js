@@ -28,8 +28,11 @@ async function pump() {
     } catch (e) { postMessage({ id, error: { message: e?.message || String(e), code: e?.code } }) }
     if (queue.length) await new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0) })
   }
-  busy = false
+  busy = false; clearTimeout(quiet); quiet = setTimeout(tidy, 2500)
 }
+// Once things go quiet, let go of decoded pictures and give unused memory back.
+let quiet = 0
+function tidy() { api.tidy(); globalThis.gc?.() }
 onmessage = ({ data }) => {
   if (data.cancel) { const k = queue.findIndex(q => q.id === data.cancel); if (k >= 0) { postMessage({ id: data.cancel, error: { message: 'cancelled', code: 'CANCELLED' } }); queue.splice(k, 1) } return }
   queue.push({ ...data, p: rank[data.method] ?? 0 }); pump()

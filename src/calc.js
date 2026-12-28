@@ -43,28 +43,35 @@ function read(src, vars) {
     if ('+-*/^!%()|'.includes(c)) { out.push({ t: c }); i++; continue } if (c === '°') { out.push({ t: '°' }); i++; continue } no(`“${c}” is not something this calculator knows.`)
   }
   function name(w) { // "2pix" and "xy" still read as products
-    for (let n = w.length; n > 0; n--) { const q = w.slice(0, n), l = q.toLowerCase(); if (l === 'mod' && /^[n)!%]$/.test(out.at(-1)?.t)) { out.push({ t: 'mod' }); return n } if (known(q)) { out.push({ t: 'f', v: NAMES[l] || l }); return n } if (vars && q in vars) { out.push({ t: 'n', v: vars[q] }); return n } if (l in CONST) { out.push({ t: 'n', v: CONST[l] }); return n } if (l === 'ans') { out.push({ t: 'n', v: vars?.ans ?? 0 }); return n } }
-    no(`“${w}” has no value yet. Set one with ${w} = 5.`)
+    for (let n = w.length; n > 0; n--) { const q = w.slice(0, n), l = q.toLowerCase(); if (l === 'mod' && /^[n)!%]$/.test(out.at(-1)?.t)) { out.push({ t: 'mod' }); return n } if (known(q)) { out.push({ t: 'f', v: NAMES[l] || l }); return n } if (vars && Object.hasOwn(vars, q)) { out.push({ t: 'n', v: vars[q], name: q }); return n } if (l in CONST) { out.push({ t: 'n', v: CONST[l] }); return n } if (l === 'ans') { out.push({ t: 'n', v: vars?.ans ?? 0 }); return n } }
+    throw Object.assign(new CalcError(`“${w}” has no value yet. Set one with ${w} = 5.`), { unknown: w })
   }
   return out
 }
 
-export function evaluate(src, { deg = true, vars = {} } = {}) {
-  const t = read(src, vars), F = { ...FN, ...circle(deg) }; let i = 0, bars = 0; if (!t.length) no('Type something to work out.')
+export const evaluate = (src, o = {}) => work(read(src, o.vars ?? {}), o)
+/* For graphs: read the expression once, then work it out for many values. Points where it has no value give NaN.
+   names: the variables and constants it may use. */
+export function compile(src, names, { deg = false } = {}) { const t = read(src, Object.fromEntries(names.map(n => [n, 1]))), F = { ...FN, ...circle(deg) }; work(t.map(x => ({ ...x })), { deg, dry: true }); return vars => { try { return work(t, { deg, vars, F }) } catch { return NaN } } }
+// Letters that are neither functions nor known constants: the sliders of a graph.
+export function unknowns(src, given = []) { const vars = Object.fromEntries(given.map(n => [n, 1])), found = []; for (let k = 0; k < 12; k++) try { read(src, vars); break } catch (e) { const n = e.unknown; if (!n) throw e; const one = [...n][0]; found.push(one); vars[one] = 1 } return found }
+function work(t, { deg = true, vars = {}, F, dry } = {}) {
+  F ??= { ...FN, ...circle(deg) }; if (dry) { const calm = {}; for (const k in F) calm[k] = () => 1.234; F = calm }
+  let i = 0, bars = 0; if (!t.length) no('Type something to work out.')
   const at = k => t[i]?.t === k, eat = k => at(k) && ++i
-  const num = v => { if (Number.isNaN(v)) no('That has no real answer.'); if (!Number.isFinite(v)) no('That number is too large.'); return v }
+  const num = v => { if (dry) return 1.234; if (Number.isNaN(v)) no('That has no real answer.'); if (!Number.isFinite(v)) no('That number is too large.'); return v }
   function sum() { let v = product(); for (; ;) { const s = at('+') ? 1 : at('-') ? -1 : 0; if (!s) return v; i++; const j = i, r = product(); v = num(t[i - 1]?.t === '%' && percent(j) ? v + s * v * r : v + s * r) } } // 200 + 10% is 220
   const percent = j => { for (let k = j, d = 0; k < i - 1; k++) { if (t[k].t === '(') d++; if (t[k].t === ')') d--; if (!d && /^[*/]$|^mod$/.test(t[k].t)) return false } return true }
-  function product() { let v = unary(); for (; ;) { if (eat('*')) v = num(v * unary()); else if (eat('/')) { const d = unary(); if (d === 0) no('You cannot divide by zero.'); v = num(v / d) } else if (eat('mod')) v = F.mod(v, unary()); else if (at('n') || at('f') || at('(') || at('|') && !bars) v = num(v * power()); else return v } } // 2π, 3(4+1)
+  function product() { let v = unary(); for (; ;) { if (eat('*')) v = num(v * unary()); else if (eat('/')) { const d = unary(); if (d === 0 && !dry) no('You cannot divide by zero.'); v = num(v / d) } else if (eat('mod')) v = F.mod(v, unary()); else if (at('n') || at('f') || at('(') || at('|') && !bars) v = num(v * power()); else return v } } // 2π, 3(4+1)
   function unary() { return eat('-') ? -unary() : eat('+') ? unary() : power() }
   function power() { const b = post(); if (!eat('^')) return b; const e = unary(); if (b === 0 && e < 0) no('You cannot divide by zero.'); const odd = Math.round(1 / e); return num(b < 0 && Math.abs(1 / e - odd) < 1e-9 && Math.abs(odd % 2) === 1 ? root(b, odd) : Math.pow(b, e)) }
-  function post() { let v = atom(); for (; ;) { if (eat('!')) v = fact(v); else if (eat('%')) v /= 100; else if (eat('°')) v = deg ? v : v * Math.PI / 180; else return v } }
+  function post() { let v = atom(); for (; ;) { if (eat('!')) v = dry ? 1 : fact(v); else if (eat('%')) v /= 100; else if (eat('°')) v = deg ? v : v * Math.PI / 180; else return v } }
   function atom() {
     const c = t[i]; if (!c) no('Something is missing at the end.'); i++
-    if (c.t === 'n') return c.v
+    if (c.t === 'n') return c.name !== undefined && !dry ? vars[c.name] ?? c.v : c.v
     if (c.t === '(') { const v = sum(); if (i < t.length && !eat(')')) no('A bracket is not closed.'); return v } // brackets left open at the end are fine
     if (c.t === '|') { bars++; const v = sum(); bars--; if (!eat('|')) no('A bar is not closed.'); return Math.abs(v) }
-    if (c.t === 'f') { let e = null; if (eat('^')) e = unary(); if (e === -1 && F['a' + c.v]) { c.v = 'a' + c.v; e = null } let a; if (eat('(')) { a = [sum()]; while (eat(',')) a.push(sum()); if (i < t.length && !eat(')')) no('A bracket is not closed.') } else { a = [unary()]; while (at('n')) a[0] *= power() } if (a.length > 1 && !MANY.test(c.v)) no(`${c.v} takes one number.`); if (/^(root|ncr|npr|mod)$/.test(c.v) && a.length !== 2) no(`${c.v} needs two numbers, like ${c.v}(5, 2).`); const v = num(F[c.v](...a)); return e === null ? v : num(Math.pow(v, e)) }
+    if (c.t === 'f') { let e = null; if (eat('^')) e = unary(); let f = c.v; if (e === -1 && F['a' + f]) { f = 'a' + f; e = null } let a; if (eat('(')) { a = [sum()]; while (eat(',')) a.push(sum()); if (i < t.length && !eat(')')) no('A bracket is not closed.') } else { a = [unary()]; while (at('n')) a[0] *= power() } if (a.length > 1 && !MANY.test(f)) no(`${f} takes one number.`); if (/^(root|ncr|npr|mod)$/.test(f) && a.length !== 2) no(`${f} needs two numbers, like ${f}(5, 2).`); const v = num(F[f](...a)); return e === null ? v : num(Math.pow(v, e)) }
     no(c.t === ')' ? 'There is a closing bracket too many.' : `Something is missing before “${{ '*': '×', '/': '÷', '-': '−' }[c.t] || c.t}”.`)
   }
   const v = sum(); if (i < t.length) no(t[i].t === ')' ? 'There is a closing bracket too many.' : `“${t[i].t}” does not belong there.`); return Math.abs(v) < 1e-300 ? 0 : v
