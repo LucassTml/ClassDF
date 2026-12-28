@@ -6,6 +6,7 @@ import { launch } from './tools.jsx'
 import { annotName } from './page.jsx'
 import { STATUS, setStatus } from './marks.jsx'
 import { keyOf } from './keys.js'
+import { Calculator } from './calculator.jsx'
 import { Btn, Icon, Toggle, cx, own } from './ui.jsx'
 
 export const thumbs = new Map()
@@ -19,8 +20,8 @@ export function Thumb({ d, i, w = 132 }) {
   return <canvas ref={ref} class="thumb" style={{ aspectRatio: `${p.w}/${p.h}` }} />
 }
 
-const PANELS = { pages: ['Pages', PagesPanel], outline: ['Bookmarks', OutlinePanel], comments: ['Comments', CommentsPanel], search: ['Search', SearchPanel], info: ['Document', InfoPanel] }
-export const RAIL = [['pages', 'thumbs', 'Pages'], ['outline', 'bookmark', 'Bookmarks'], ['comments', 'comments', 'Comments'], ['search', 'search', 'Search'], ['info', 'info', 'Document']]
+const PANELS = { pages: ['Pages', PagesPanel], outline: ['Bookmarks', OutlinePanel], comments: ['Comments', CommentsPanel], search: ['Search', SearchPanel], info: ['Document', InfoPanel], calc: ['Calculator', Calculator] }
+export const RAIL = [['pages', 'thumbs', 'Pages'], ['outline', 'bookmark', 'Bookmarks'], ['comments', 'comments', 'Comments'], ['search', 'search', 'Search'], ['info', 'info', 'Document'], ['calc', 'calc', 'Calculator']]
 export function Panel({ d }) { const last = useRef('pages'); if (panel.value) last.current = panel.value; const [title, Body] = PANELS[last.current]; return <aside class={cx('panel', panel.value && 'open')} aria-label={title} aria-hidden={!panel.value} inert={!panel.value}><div class="panel-in" key={last.current + d.id}><Body d={d} title={title} /></div></aside> }
 const Head = ({ title, children }) => <header><h2>{title}</h2><span class="grow" />{children}</header>
 

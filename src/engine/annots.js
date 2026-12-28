@@ -1,5 +1,7 @@
 import { mupdf, Matrix, Rect, hex, rgb, rectOf, union, f, pt, bytesOf, tag } from './core.js'
-import { evenWidth, outline, eraseStroke, strokeDistance } from '../ink/stroke.js'
+import { evenWidth, outline, eraseStroke, cutStroke, strokeDistance } from '../ink/stroke.js'
+import { lineOf } from '../ink/lines.js'
+import { hull, cover, within, areaOf } from '../ink/scribble.js'
 
 const enc = new TextEncoder()
 const quad = r => [r[0], r[1], r[2], r[1], r[0], r[3], r[2], r[3]]
@@ -103,18 +105,37 @@ export function eraseHits(doc, i, path, radius) {
     const s = shapeStrokes(e) ?? shapeStrokes({ ...e, measure: null, cloudy: false, fill: null, width: e.width || 1 }); return s.some(q => { for (let k = 0; k < path.length; k++) { const a = path[Math.max(0, k - 1)], z = path[k], n = Math.max(1, Math.ceil(Math.hypot(z[0] - a[0], z[1] - a[1]) / radius)); for (let j = 1; j <= n; j++) if (strokeDistance(q, a[0] + (z[0] - a[0]) * j / n, a[1] + (z[1] - a[1]) * j / n) < radius) return true } return false })
   })
 }
-export function erase(doc, i, hits, { path, radius, whole }) {
-  for (const e of hits) {
-    const s = !whole && shapeStrokes(e); if (!s) { deleteAnnot(doc, i, e.id); continue }
-    let cut = false; const out = s.flatMap(q => { const r = eraseStroke(q, path, radius + Math.min(...q.map(p => p[2])) * 0.25); if (!r) return [q]; cut = true; return r }).filter(q => q.length > 2 || Math.hypot(q[0][0] - q.at(-1)[0], q[0][1] - q.at(-1)[1]) > 0.6)
-    if (!cut) continue
-    if (!out.length) deleteAnnot(doc, i, e.id)
-    else if (e.type === 'Ink') { writeInk(doc, i, findAnnot(doc, i, e.id).getObject(), out, inkStyle(e)); doc.touched.add(e.id) }
-    else { newInk(doc, i, { ink: out, ...inkStyle(e), author: e.author, contents: e.contents }); deleteAnnot(doc, i, e.id) }
+export function erase(doc, i, hits, { path, radius, whole }) { for (const e of hits) whole ? deleteAnnot(doc, i, e.id) : carve(doc, i, e, q => eraseStroke(q, path, radius + Math.min(...q.map(p => p[2])) * 0.25)) }
+
+/* A scribble over marks. Those mostly under it go; long strokes it only crosses lose the part underneath. Filling in a
+   drawn shape is not rubbing it out, so closed shapes go only when the scribble clearly covers more than their inside. */
+export function scratchHits(doc, i, path) {
+  const area = hull(path), xs = area.map(p => p[0]), ys = area.map(p => p[1]), b = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], size = areaOf(area), out = []
+  for (const e of listAnnots(doc, i)) {
+    if (!ERASABLE.test(e.type) || e.pen === 'marker' || e.rect[0] > b[2] || e.rect[2] < b[0] || e.rect[1] > b[3] || e.rect[3] < b[1]) continue
+    const closed = /^(Square|Circle|Polygon)$/.test(e.type), s = shapeStrokes(e) ?? shapeStrokes({ ...e, measure: null, cloudy: false, fill: null, width: e.width || 1 }), c = cover(s, path, area)
+    if (closed) { if (c.share > 0.6 && size > (e.rect[2] - e.rect[0]) * (e.rect[3] - e.rect[1]) * 1.12) out.push({ e, hits: c.hits, whole: true }) }
+    else if (c.share >= 0.5) out.push({ e, hits: c.hits, whole: true }); else if (c.hits >= 3 && c.under > 4) out.push({ e, hits: c.hits })
   }
+  return out.some(h => h.hits >= 2) ? { area, list: out } : null
+}
+export function scratch(doc, i, { area, list }) { for (const { e, whole } of list) whole ? deleteAnnot(doc, i, e.id) : carve(doc, i, e, q => cutStroke(q, (x, y) => within(area, x, y))) }
+// Take pieces out of a mark. cut(stroke) gives what is left of it, or null when it was not touched.
+function carve(doc, i, e, take) {
+  const s = shapeStrokes(e); if (!s) return deleteAnnot(doc, i, e.id)
+  let cut = false; const out = s.flatMap(q => { const r = take(q); if (!r) return [q]; cut = true; return r }).filter(q => q.length > 2 || Math.hypot(q[0][0] - q.at(-1)[0], q[0][1] - q.at(-1)[1]) > 0.6)
+  if (!cut) return
+  if (!out.length) deleteAnnot(doc, i, e.id)
+  else if (e.type === 'Ink') { writeInk(doc, i, findAnnot(doc, i, e.id).getObject(), out, inkStyle(e)); doc.touched.add(e.id) }
+  else { newInk(doc, i, { ink: out, ...inkStyle(e), author: e.author, contents: e.contents }); deleteAnnot(doc, i, e.id) }
 }
 
 /* ---------- create and change ---------- */
+// Draw a mark again after a change. Dotted lines need round ends, or their dots have no size.
+function redraw(a) {
+  a.update(); if (!a.hasBorder()) return; const d = safe(() => a.getBorderDashPattern(), []); if (!/dot/.test(lineOf(d))) return
+  const n = a.getObject().get('AP', 'N'); if (n.isStream()) n.writeStream(enc.encode('1 J 1 j\n' + n.readStream().asString()))
+}
 export function applyProps(a, p) {
   const type = a.getType()
   if (p.contents !== undefined) a.setContents(p.contents)
@@ -163,7 +184,7 @@ export function addAnnot(doc, i, d) {
   if (d.measure) o.put(tag(o, 'Measure'), pdf.newString(d.measure))
   if (d.replyTo) { o.put('IRT', pdf.newIndirect(d.replyTo)); if (d.group) o.put('RT', pdf.newName('Group')); else a.setFlags(a.getFlags() | 2) }
   const now = new Date(); a.setCreationDate(now); a.setModificationDate(now); a.setFlags(a.getFlags() | 4)
-  if (!(d.image || d.label || d.count !== undefined)) a.update()
+  if (!(d.image || d.label || d.count !== undefined)) redraw(a)
   const id = idOf(a); doc.touched.add(id); if (d.type === 'Stamp') doc.pages.delete(i) // let go of the live object, or later changes on this page would redraw our artwork as a stock stamp
   return id
 }
@@ -218,7 +239,7 @@ export function updateAnnot(doc, i, id, p) {
   if (type === 'Stamp' && o.get(tag(o, 'Count')).isNumber() && p.color) { numberStamp(a, { rect: a.getRect(), color: p.color, count: o.get(tag(o, 'Count')).asNumber() }); o.put('C', rgb(p.color)); o.delete(tag(o, 'Art')); doc.pages.delete(i); return }
   if (type === 'Stamp') { if (p.contents !== undefined) o.put('Contents', doc.pdf.newString(p.contents)); if (p.opacity !== undefined) fade(doc, o, p.opacity); return }
   applyProps(a, p)
-  a.setModificationDate(new Date()); a.update()
+  a.setModificationDate(new Date()); redraw(a)
 }
 // Review state, stored the way Acrobat and PDF-XChange do: as a hidden reply.
 export function setStatus(doc, i, id, state, author) {
@@ -247,11 +268,11 @@ export function moveAnnot(doc, i, id, from, to) {
   else if (a.hasVertices()) a.setVertices(a.getVertices().map(P))
   else if (a.hasQuadPoints() && a.getQuadPoints().length) a.setQuadPoints(a.getQuadPoints().map(q => { const r = rectOf(q); return quad([...P([r[0], r[1]]), ...P([r[2], r[3]])]) }))
   else { const r = a.getRect(); a.setRect([...P([r[0], r[1]]), ...P([r[2], r[3]])]) }
-  if (type !== 'Stamp') a.update()
+  if (type !== 'Stamp') redraw(a)
 }
-export function setLine(doc, i, id, pts) { const a = findAnnot(doc, i, id); doc.touched.add(id); a.setLine(pts[0], pts[1]); a.update() }
-export function setPoints(doc, i, id, pts, extra = {}) { const a = findAnnot(doc, i, id); doc.touched.add(id); a.setVertices(pts); if (extra.measure) { a.getObject().put(tag(a.getObject(), 'Measure'), doc.pdf.newString(extra.measure)); a.setContents(extra.measure) } a.update() }
-export function setCallout(doc, i, id, tip) { const a = findAnnot(doc, i, id); doc.touched.add(id); placeCallout(a, a.getRect(), tip); a.update() }
+export function setLine(doc, i, id, pts) { const a = findAnnot(doc, i, id); doc.touched.add(id); a.setLine(pts[0], pts[1]); redraw(a) }
+export function setPoints(doc, i, id, pts, extra = {}) { const a = findAnnot(doc, i, id); doc.touched.add(id); a.setVertices(pts); if (extra.measure) { a.getObject().put(tag(a.getObject(), 'Measure'), doc.pdf.newString(extra.measure)); a.setContents(extra.measure) } redraw(a) }
+export function setCallout(doc, i, id, tip) { const a = findAnnot(doc, i, id); doc.touched.add(id); placeCallout(a, a.getRect(), tip); redraw(a) }
 export function deleteAnnot(doc, i, id) {
   const page = doc.page(i)
   for (const a of all(doc, i)) if (a.getObject().get('IRT').isDictionary() && a.getObject().get('IRT').asIndirect() === id) { doc.touched.add(idOf(a)); page.deleteAnnotation(a) }

@@ -27,8 +27,12 @@ export function snapLine(a, b, { flat = 5, diag = 3.5 } = {}) {
   const d = [Math.cos(to * D2R) * L, Math.sin(to * D2R) * L]; return [[m[0] - d[0], m[1] - d[1]], [m[0] + d[0], m[1] + d[1]]]
 }
 
+// How much to straighten. Each mode includes the ones before it.
+export const MODES = [['lines', 'Lines only'], ['basic', 'Basic figures: circles, rectangles, triangles'], ['quads', 'Basic figures and all quadrilaterals'], ['all', 'Everything, with polygons and arrows']]
+const levelOf = s => s.kind === 'line' ? 0 : /^(rect|ellipse|curve)$/.test(s.kind) || s.kind === 'polygon' && (s.points.length === 3 || s.right) ? 1 : s.kind === 'polygon' && s.points.length === 4 ? 2 : 3
 /* pts: [[x,y],…]. hold: the pen was held still at the end, a clear request to straighten, so be more generous. */
-export function recognize(pts, { hold = false, min = 0 } = {}) {
+export function recognize(pts, { mode = 'all', ...o } = {}) { const s = anyShape(pts, o), at = MODES.findIndex(m => m[0] === mode); return s && levelOf(s) <= (at < 0 ? 3 : at) ? s : null }
+function anyShape(pts, { hold = false, min = 0 } = {}) {
   if (pts.length < 2) return null
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), size = H(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))
   if (size < min || size < 2) return null
@@ -108,7 +112,7 @@ function tidy(v) {
       const e0 = Math.atan2(v[1][1] - v[0][1], v[1][0] - v[0][0]) / D2R, along = Math.abs(wrap(e0 - t, 180)) < 45; let w = (len[0] + len[2]) / 2, h = (len[1] + len[3]) / 2; if (!along) [w, h] = [h, w]
       const square = Math.abs(w - h) < Math.max(w, h) * 0.13; if (square) w = h = (w + h) / 2
       if (!t) return { kind: 'rect', square, rect: [c[0] - w / 2, c[1] - h / 2, c[0] + w / 2, c[1] + h / 2] }
-      const u = [Math.cos(t * D2R), Math.sin(t * D2R)]; return { kind: 'polygon', square, points: [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => [c[0] + x * w / 2 * u[0] - y * h / 2 * u[1], c[1] + x * w / 2 * u[1] + y * h / 2 * u[0]]) }
+      const u = [Math.cos(t * D2R), Math.sin(t * D2R)]; return { kind: 'polygon', right: true, square, points: [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => [c[0] + x * w / 2 * u[0] - y * h / 2 * u[1], c[1] + x * w / 2 * u[1] + y * h / 2 * u[0]]) }
     }
     if (spread(len) < 0.12) { // a diamond
       const a = dist(v[0], v[2]) / 2, b = dist(v[1], v[3]) / 2; let t = Math.atan2(v[2][1] - v[0][1], v[2][0] - v[0][0]) / D2R; const q = wrap(t, 90); if (Math.abs(q) < 12) t -= q

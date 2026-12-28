@@ -121,11 +121,12 @@ export function crop(doc, pages, margins) { // margins in page space: [l,t,r,b]
 export function uncrop(doc, pages) { for (const i of pages) { const p = doc.pdf.findPage(i), m = p.getInheritable('MediaBox'); p.put('CropBox', [0, 1, 2, 3].map(k => m.get(k).asNumber())) } }
 
 const ANNOT_GEOM = ['Rect', 'QuadPoints', 'Vertices', 'L', 'CL']
-export function resize(doc, pages, W, H, scaleContent = true) {
+// exact: use the size as given, instead of turning it to match each page's orientation.
+export function resize(doc, pages, W, H, scaleContent = true, exact = false) {
   for (const i of pages) {
     const o = doc.pdf.findPage(i), T = doc.page(i).getTransform(), b = doc.page(i).getBounds(), rot = o.getInheritable('Rotate'), side = rot.isNumber() && rot.asNumber() % 180 !== 0
     let [w, h] = side ? [H, W] : [W, H]; const pw = side ? b[3] - b[1] : b[2] - b[0], ph = side ? b[2] - b[0] : b[3] - b[1]
-    if ((pw > ph) !== (w > h) && pw !== ph) [w, h] = [h, w]
+    if (!exact && (pw > ph) !== (w > h) && pw !== ph) [w, h] = [h, w]
     const u = mupdf.Rect.transform(b, Matrix.invert(T)), s = scaleContent ? Math.min(w / pw, h / ph) : 1, m = [s, 0, 0, s, (w - pw * s) / 2 - u[0] * s, (h - ph * s) / 2 - u[1] * s]
     appendContent(doc, i, '') // ensure the page is wrapped before re-basing it
     const list = doc.pdf.newArray(); list.push(doc.pdf.addStream(enc.encode(`q ${m.map(f).join(' ')} cm\n`), { CdfWrap: doc.pdf.newName('Open') })); o.get('Contents').forEach(x => list.push(x)); list.push(doc.pdf.addStream(enc.encode('\nQ\n'), {})); o.put('Contents', list)

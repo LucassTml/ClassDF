@@ -4,6 +4,7 @@ import { parseXml, find, esc } from './xml.js'
 import { streams } from './content.js'
 import { addAnnot, listAnnots, deleteAnnot, shapeStrokes, annotImage } from './annots.js'
 import { setPaper } from './paper.js'
+import { dashFor, lineOf } from '../ink/lines.js'
 import { blank, graft } from './pages.js'
 
 const COLORS = { black: '#000000', blue: '#3333cc', red: '#ff0000', green: '#008000', gray: '#808080', lightblue: '#00c0ff', lightgreen: '#00ff00', magenta: '#ff00ff', orange: '#ff8000', yellow: '#ffff00', white: '#ffffff', pink: '#ffc0d4' }
@@ -34,7 +35,7 @@ export function fromXopp(pages, base) {
       if (e.name === 'stroke') {
         const v = e.text.trim().split(/\s+/).map(Number), w = (a.width || '1').trim().split(/\s+/).map(Number), pts = []; for (let k = 0; k + 1 < v.length; k += 2) pts.push([v[k], v[k + 1], w[k / 2 + 1] ?? w.at(k / 2 > 0 && w.length > 1 ? -1 : 0)])
         if (pts.length < 1 || pts.some(q => q.some(n => !Number.isFinite(n)))) continue
-        const mark = a.tool === 'highlighter'; addAnnot(doc, i, { type: 'Ink', ink: [pts], color: a.tool === 'eraser' ? '#ffffff' : colorOf(a.color), opacity: mark ? 0.5 : alphaOf(a.color), pen: mark ? 'marker' : undefined, dash: /dash|dot/.test(a.style || '') ? [w[0] * 4, w[0] * 3] : undefined })
+        const mark = a.tool === 'highlighter'; addAnnot(doc, i, { type: 'Ink', ink: [pts], color: a.tool === 'eraser' ? '#ffffff' : colorOf(a.color), opacity: mark ? 0.5 : alphaOf(a.color), pen: mark ? 'marker' : undefined, dash: dashFor({ dash: 'dash', dot: 'dot', dashdot: 'dashdot' }[a.style], w[0]) })
       } else if (e.name === 'text') {
         const size = +a.size || 12, lines = e.text.split('\n'), x = +a.x, y = +a.y, W = Math.max(...lines.map(l => l.length)) * size * 0.62 + 10
         addAnnot(doc, i, { type: 'FreeText', rect: [x, y, x + W, y + lines.length * size * 1.3 + 4], contents: e.text, font: { name: /serif|times/i.test(a.font) && !/sans/i.test(a.font) ? 'TiRo' : /mono|courier/i.test(a.font) ? 'Cour' : 'Helv', size, color: colorOf(a.color) }, background: null })
@@ -65,7 +66,7 @@ export async function toXopp(doc, title) {
     for (const a of listAnnots(doc, i)) {
       if (a.replyTo) continue
       const strokes = a.fill && a.fill !== a.color ? null : shapeStrokes(a.fill ? { ...a, fill: null } : a)
-      if (strokes) { for (const s of strokes) { if (s.length < 2) continue; const w = s.map(p => p[2]), mark = a.pen === 'marker'; layer += `<stroke tool="${mark ? 'highlighter' : 'pen'}" color="${hex8(a.color, mark ? 0.5 : a.opacity)}" width="${same(w) ? n2(w[0]) : [Math.max(...w), ...w.slice(1)].map(n2).join(' ')}" capStyle="round"${a.fill ? ' fill="255"' : ''}${a.dash?.length ? ' style="dash"' : ''}>${s.map(p => `${n2(p[0])} ${n2(p[1])}`).join(' ')}</stroke>\n` } taken.push(a.id) }
+      if (strokes) { for (const s of strokes) { if (s.length < 2) continue; const w = s.map(p => p[2]), mark = a.pen === 'marker'; layer += `<stroke tool="${mark ? 'highlighter' : 'pen'}" color="${hex8(a.color, mark ? 0.5 : a.opacity)}" width="${same(w) ? n2(w[0]) : [Math.max(...w), ...w.slice(1)].map(n2).join(' ')}" capStyle="round"${a.fill ? ' fill="255"' : ''}${a.dash?.length ? ` style="${lineOf(a.dash)}"` : ''}>${s.map(p => `${n2(p[0])} ${n2(p[1])}`).join(' ')}</stroke>\n` } taken.push(a.id) }
       else if (a.type === 'FreeText' && !a.callout && !a.color && !a.width && a.contents) { layer += `<text font="${{ TiRo: 'Serif', Cour: 'Monospace' }[a.font.name] || 'Sans'}" size="${n2(a.font.size)}" x="${n2(a.rect[0] + 2)}" y="${n2(a.rect[1])}" color="${hex8(a.font.color, 1)}">${esc(a.contents)}</text>\n`; taken.push(a.id) }
       else if (a.type === 'Stamp') { const p = annotImage(doc, i, [a.id], 3), k = p.scale, pix = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, p.width, p.height], true), q = pix.getPixels(); for (let j = 0; j < p.data.length; j += 4) { const al = p.data[j + 3]; q[j] = p.data[j] * al / 255; q[j + 1] = p.data[j + 1] * al / 255; q[j + 2] = p.data[j + 2] * al / 255; q[j + 3] = al } layer += `<image left="${n2(p.x / k)}" top="${n2(p.y / k)}" right="${n2((p.x + p.width) / k)}" bottom="${n2((p.y + p.height) / k)}">${base64(pix.asPNG())}</image>\n`; pix.destroy(); taken.push(a.id) }
     }

@@ -1,11 +1,17 @@
 import { useRef, useEffect, useState } from 'preact/hooks'
 import { signal } from '@preact/signals'
 import { engine, host } from './engine.js'
-import { tool, style, setStyle, guard, fail, toast, author, ask, active, speaking, sheet, view, settings } from './state.js'
+import { tool, style, setStyle, guard, fail, toast, author, ask, active, speaking, sheet, view, settings, units } from './state.js'
 import { ordered, rects, markSelection, selectedText, jump, saveBytes } from './actions.js'
 import { Btn, Icon, Swatches, Slider, clamp, cx } from './ui.jsx'
 import { TextEditor, EditLayer } from './edit.jsx'
 import { drawStroke, shapeAnnot, curveThrough } from './wet.js'
+import { shine, laserCursor } from './laser.js'
+import { isShape } from './pickers.jsx'
+import { build } from '../ink/shapes.js'
+import { isScribble } from '../ink/scribble.js'
+import { LINES, dashFor, lineOf } from '../ink/lines.js'
+import { sayLength, sayArea, sayWidth } from '../ink/units.js'
 import { inside, seg, annotAt, annotsIn, boundsOf, startPan } from './hits.js'
 import { cursorCss } from './cursors.js'
 import { keyOf, penButton, penOf, runCommand } from './keys.js'
@@ -16,12 +22,13 @@ const MARKUP = { highlight: 'Highlight', underline: 'Underline', strike: 'Strike
 const DRAG = { callout: 1, triangle: 1, diamond: 1, axes: 1, line: 1, arrow: 1, rect: 1, ellipse: 1, cloud: 1, textbox: 1, link: 1, snapshot: 1, distance: 1, stamp: 1, fText: 1, fCheck: 1, fRadio: 1, fCombo: 1, fList: 1, fSig: 1 }
 const FIELD = { fText: 'text', fCheck: 'checkbox', fRadio: 'radio', fCombo: 'combo', fList: 'list', fSig: 'signature' }
 const norm = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]
-const GRID = /^(line|arrow|rect|ellipse|triangle|diamond|axes|polygon|polyline|curve|cloud)$/
 // Points of the shapes that are made by dragging out a box.
 const boxed = (t, a, b) => t === 'triangle' ? [[(a[0] + b[0]) / 2, a[1]], b, [a[0], b[1]]] : [[(a[0] + b[0]) / 2, a[1]], [b[0], (a[1] + b[1]) / 2], [(a[0] + b[0]) / 2, b[1]], [a[0], (a[1] + b[1]) / 2]]
 const axes = (r, w) => { const h = Math.max(5, w * 3), [x0, y0, x1, y1] = r; return [[[x0, y1], [x0, y0]], [[x0 - h * 0.55, y0 + h], [x0, y0], [x0 + h * 0.55, y0 + h]], [[x0, y1], [x1, y1]], [[x1 - h, y1 - h * 0.55], [x1, y1], [x1 - h, y1 + h * 0.55]]] }
 const unpack = r => { const { data, at } = r.ink; for (let k = 0; k < at.length; k += 3) (r.annots[at[k]].ink ??= []).push(data.subarray(at[k + 1], at[k + 2])); return r }
-export const penLook = (st, marker) => marker ? { pen: 'marker', color: st.marker, width: st.markerWidth, opacity: st.markerOpacity, feel: 0, steady: st.steady } : { ...st.pens[st.pen] ?? st.pens[0], opacity: st.opacity, feel: st.feel, steady: st.steady, dash: st.pens[st.pen]?.dash ? [st.pens[st.pen].width * 3.5, st.pens[st.pen].width * 3] : undefined }
+export const penLook = (st, marker) => marker ? { pen: 'marker', color: st.marker, width: st.markerWidth, opacity: st.markerOpacity, feel: 0, steady: st.steady } : inkPen(st)
+// A broken line keeps one width: its pattern would be lost in a line that swells.
+function inkPen(st) { const p = st.pens[st.pen] ?? st.pens[0], dash = dashFor(p.dash, p.width), kind = dash ? 'ball' : p.kind || 'pen'; return { ...p, kind, dash, opacity: st.opacity * (kind === 'pencil' ? 0.78 : 1), feel: st.feel, steady: st.steady } }
 const CAP = 9e6, cache = new Map() // recently drawn pages, for instant scroll-back
 const remember = (k, c) => { cache.delete(k); cache.set(k, c); if (cache.size > 14) cache.delete(cache.keys().next().value) }
 
@@ -33,7 +40,7 @@ export function hit(t, p) { // nearest caret position
   for (let k = l.start; k < l.end; k++) { const m = vert ? (t.quads[k * 4 + 1] + t.quads[k * 4 + 3]) / 2 : (t.quads[k * 4] + t.quads[k * 4 + 2]) / 2; if (vert ? (l.dir[1] > 0 ? p[1] < m : p[1] > m) : p[0] < m) { ix = k; break } }
   return { ix, dist: bd, line: best }
 }
-export const measureText = (pt, area) => { const { per, unit } = style.value.scale, v = area ? pt / per / per : pt / per; return `${v.toFixed(v < 10 ? 2 : 1)} ${unit}${area ? '²' : ''}` }
+export const measureText = (pt, area) => (area ? sayArea : sayLength)(pt, style.value.scale)
 const areaOf = pts => Math.abs(pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]; return s + p[0] * q[1] - q[0] * p[1] }, 0)) / 2
 
 export function Page({ d, i, box, scale, near, vp }) {
@@ -67,7 +74,7 @@ export function Page({ d, i, box, scale, near, vp }) {
   function sweep() { const v = sharp.current ? Math.min(seen.current.raster, seen.current.hd) : seen.current.raster; wets.current = wets.current.filter(w => { if (!w.ver || w.ver > v) return true; w.busy ? w.busy.then(() => w.el.remove()) : w.el.remove(); return false }) }
   const commit = guard(async (method, args) => { hold.current = true; try { return await d.do(method, { page: i, ...args }) } catch (e) { hold.current = false; setDraft(null); setGhost(null); throw e } })
   const add = (annot, then) => commit('addAnnot', { annot: { author: author(), ...annot } }).then(id => { if (id && then) then(id); return id })
-  const shape = () => ({ color: st.shape, width: st.width, opacity: st.opacity, dash: st.dash ? [6, 4] : [] })
+  const shape = () => ({ color: st.shape, width: st.width, opacity: st.opacity, dash: dashFor(st.dash, st.width) ?? [] })
 
   function down(e) {
     if (e.target.closest('.no-page')) return
@@ -93,13 +100,14 @@ export function Page({ d, i, box, scale, near, vp }) {
     if (t === 'edit') return
     if (t === 'ink' || t === 'marker') return drawInk(e, null, { skipTap: letGo })
     if (t === 'eraser') return erase(e, p)
+    if (t === 'laser') return light(e)
     if (t === 'lasso') { const b = many && boundsOf(data.annots.filter(a => many.includes(a.id))); return b && inside(b, p, 3 / scale) && !e.shiftKey ? dragMany(e, many, b, p) : lasso(e, p) }
     if (t === 'space') return makeSpace(e, p)
     if (t === 'number') { guard(async () => { const n = Math.max(0, ...(await engine('comments', { doc: d.id })).map(a => a.count || 0)) + 1, r = 10; await add({ type: 'Stamp', rect: [p[0] - r, p[1] - r, p[0] + r, p[1] + r], count: n, color: st.number || '#e03131' }) })(); return }
     if (t === 'insert') { const h = text && hit(text, p), l = h && h.dist < 12 && text.lines[h.line]; guard(async () => { const v = await ask({ kind: 'text', title: 'Text to insert here', multiline: true, ok: 'Add mark' }); if (!v) return; const k = l && Math.min(h.ix, l.end - 1), x = l ? (h.ix >= l.end ? text.quads[k * 4 + 2] : text.quads[k * 4]) : p[0]; await d.do('markInsert', { page: i, at: [x, l ? l.bbox[3] : p[1]], size: l ? l.bbox[3] - l.bbox[1] : 12, contents: v, author: author(), color: st.strike }) })(); return }
     if (t === 'file') { guard(async () => { const [f] = await host.call('pick', { kind: 'any', multi: false }); if (!f) return; const id = await d.do('addAnnot', { page: i, annot: { type: 'FileAttachment', at: p, file: { name: f.name, bytes: f.bytes }, author: author() } }); tool.value = 'select'; d.picked.value = { kind: 'annot', page: i, id } })(); return }
     if (/^(polygon|polyline|area|perimeter|curve)$/.test(t)) return polyClick(e, snapTo(p))
-    if (DRAG[t]) return dragRect(e, p, null)
+    if (DRAG[t] || t.startsWith('s:')) return dragRect(e, p, null)
   }
   const track = (e, move, up) => { const el = root.current; try { el.setPointerCapture(e.pointerId) } catch { } const mv = m => move(m), end = m => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', end); el.removeEventListener('pointercancel', end); up(m) }; el.addEventListener('pointermove', mv); el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end) }
 
@@ -120,7 +128,8 @@ export function Page({ d, i, box, scale, near, vp }) {
     addEventListener('pointermove', mv); addEventListener('pointerup', up)
     function finish() { markSelection(d, { type: mk, color: mk === 'Redact' ? undefined : st[t], author: author() }).catch(fail) }
   }
-  const snapTo = q => st.gridSnap && GRID.test(t) ? q.map(v => Math.round(v / st.grid) * st.grid) : q
+  const light = e => shine(e, { root: root.current, point: P, w: box.w / scale, h: box.h / scale, px: scale })
+  const snapTo = q => st.gridSnap && isShape(t) ? q.map(v => Math.round(v / st.grid) * st.grid) : q
   const choose = ids => { d.sel.value = null; d.picked.value = !ids.length ? null : ids.length === 1 && t === 'select' ? { kind: 'annot', page: i, id: ids[0] } : { kind: 'annots', page: i, ids } }
   const selBox = () => many && boundsOf(data.annots.filter(a => many.includes(a.id))), grips = p => { const b = selBox(); return !!b && inside(b, p, 8 / scale) }
   function dragMany(e, ids, r, p) {
@@ -154,8 +163,9 @@ export function Page({ d, i, box, scale, near, vp }) {
       if (t === 'snapshot') { setDraft(null); return guard(async () => { const s = 3, c = r.map(v => Math.round(v * s)), b = (await engine('render', { doc: d.id, page: i, scale: s, clip: c })).bitmap, o = new OffscreenCanvas(b.width, b.height); o.getContext('2d').drawImage(b, 0, 0); await host.call('copyImage', new Uint8Array(await (await o.convertToBlob()).arrayBuffer())); toast('Copied to the clipboard as an image'); tool.value = 'select' })() }
       if (t === 'link') { setDraft(null); return linkDialog(r) }
       if (t === 'line' || t === 'arrow') return add({ type: 'Line', line: [p, q], ...shape(), ends: { start: t === 'arrow' && st.bothEnds ? 'ClosedArrow' : 'None', end: t === 'arrow' ? 'ClosedArrow' : 'None' }, ...(t === 'arrow' ? { fill: st.shape } : {}) })
-      if (t === 'distance') { const m = measureText(Math.hypot(q[0] - p[0], q[1] - p[1])); return add({ type: 'Line', line: [p, q], ...shape(), width: 1, ends: { start: 'Butt', end: 'Butt' }, contents: m, caption: true, measure: m }) }
+      if (t === 'distance') { const m = measureText(Math.hypot(q[0] - p[0], q[1] - p[1])); return add({ type: 'Line', line: [p, q], ...shape(), dash: [], width: 1, ends: { start: 'Butt', end: 'Butt' }, contents: m, caption: true, measure: m }) }
       if (t === 'triangle' || t === 'diamond') return add({ type: 'Polygon', points: boxed(t, p, q), ...shape(), fill: st.fill })
+      if (t.startsWith('s:')) { const g = build(t, p, q, st.width); return add(g.poly ? { type: 'Polygon', points: g.poly, ...shape(), fill: st.fill } : { type: 'Ink', ink: g.lines.map(l => l.map(v => [...v, st.width])), ...shape() }) }
       if (t === 'axes') return add({ type: 'Ink', ink: axes(r, st.width).map(s => s.map(v => [...v, st.width])), color: st.shape, opacity: st.opacity })
       add({ type: t === 'ellipse' ? 'Circle' : 'Square', rect: r, ...shape(), fill: st.fill, cloudy: t === 'cloud' })
     })
@@ -163,20 +173,20 @@ export function Page({ d, i, box, scale, near, vp }) {
   async function linkDialog(r) { const v = await ask({ kind: 'link', title: 'Add a link', pages: d.pages.value.length }); if (v) await d.do('addLink', { page: i, rect: r, ...(v.uri ? { uri: v.uri } : { page_: v.page, uri: `#page=${v.page + 1}` }) }).catch(fail) }
   // A special pen button: dragging does one thing, a tap can do another.
   function penAct(e, p, { draw, tap }) {
-    const act = () => { if (draw === 'eraser') erase(e, p); if (draw === 'lasso') grips(p) ? dragMany(e, many, selBox(), p) : lasso(e, p); if (draw === 'space') makeSpace(e, p); if (draw === 'hand') startPan(root.current.closest('.viewer'), e); if (draw === 'marker') drawInk(e, null, { marker: true }); if (draw.startsWith('ink:')) drawInk(e, null, { pen: +draw[4] }) }
+    const act = () => { if (draw === 'eraser') erase(e, p); if (draw === 'lasso') grips(p) ? dragMany(e, many, selBox(), p) : lasso(e, p); if (draw === 'space') makeSpace(e, p); if (draw === 'laser') light(e); if (draw === 'hand') startPan(root.current.closest('.viewer'), e); if (draw === 'marker') drawInk(e, null, { marker: true }); if (draw.startsWith('ink:')) drawInk(e, null, { pen: +draw[4] }) }
     if (!tap) return act()
     const el = root.current, off = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', off) }, mv = m => { if (Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > 5) { off(); act() } }, up = () => { off(); runCommand(tap) }
     el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', off)
   }
   function drawInk(e, over, { marker = t === 'marker' && !over, pen = st.pen, skipTap } = {}) {
-    const look = { ...penLook({ ...st, pen }, marker), ...over }, mark = look.pen === 'marker'
-    drawStroke(e, { root: root.current, P, scale, box, look, snap: st.snap && !over, hold: st.hold && !over, skipTap, min: mark ? 24 : 30, rule: ruleFor(e, root.current, scale, look.width), done(pts, s, L) {
+    const look = { ...penLook({ ...st, pen }, marker), ...over }, mark = look.pen === 'marker', rule = ruleFor(e, root.current, scale, look.width)
+    drawStroke(e, { root: root.current, P, scale, box, look, snap: st.snap && !over, mode: st.snapMode, hold: st.hold && !over, skipTap, min: mark ? 24 : 30, rule, scribbled: st.scratch && !over && !mark && !rule ? isScribble : null, done(pts, s, L, rub) {
       wets.current.push(L); const ink = { type: 'Ink', author: author(), ink: [pts], color: look.color, opacity: look.opacity ?? 1, pen: look.pen, dash: look.dash }
-      d.do(...(s ? ['addSnapped', { page: i, ink, shape: { author: author(), ...shapeAnnot(s, look) } }] : ['addAnnot', { page: i, annot: ink }])).then(() => { L.ver = d.ver.value[i]; sweep() }, x => { L.el.remove(); wets.current = wets.current.filter(w => w !== L); fail(x) })
+      d.do(...(rub ? ['scratch', { page: i, ink }] : s ? ['addSnapped', { page: i, ink, shape: { author: author(), ...shapeAnnot(s, look) } }] : ['addAnnot', { page: i, annot: ink }])).then(r => { if (r?.gone) L.el.animate([{ opacity: L.el.style.opacity }, { opacity: 0 }], { duration: 160, fill: 'forwards' }); L.ver = d.ver.value[i]; sweep() }, x => { L.el.remove(); wets.current = wets.current.filter(w => w !== L); fail(x) })
     } })
   }
   function erase(e, p) {
-    if (st.eraser === 'white' && t === 'eraser') return drawInk(e, { color: '#ffffff', width: st.eraserSize / 1.3 / scale, feel: 0, opacity: 1, pen: undefined, dash: undefined })
+    if (st.eraser === 'white' && t === 'eraser') return drawInk(e, { color: '#ffffff', width: st.eraserSize / 1.3 / scale, kind: 'ball', opacity: 1, pen: undefined, dash: undefined })
     const group = 'erase' + Math.random(), radius = st.eraserSize / 2 / scale; let path = [p], busy = false
     const go = async () => { if (busy) return; busy = true; try { while (path.length > 1 || path.fresh !== false) { const s = path; path = [s.at(-1)]; path.fresh = false; const r = await engine('erase', { doc: d.id, page: i, path: s, radius, whole: st.eraser === 'stroke', group }); if (r.changed.length) d.apply(r) } } catch (x) { fail(x) } busy = false }
     go(); setDraft({ kind: 'erase', at: p }); track(e, m => { for (const c of m.getCoalescedEvents?.().length ? m.getCoalescedEvents() : [m]) path.push(P(c)); setDraft({ kind: 'erase', at: path.at(-1) }); go() }, () => setDraft(null))
@@ -184,9 +194,9 @@ export function Page({ d, i, box, scale, near, vp }) {
   function polyClick(e, p) {
     const pts = draft?.kind === 'poly' ? draft.pts : [], closed = t === 'polygon' || t === 'area', near0 = pts.length > 2 && Math.hypot(p[0] - pts[0][0], p[1] - pts[0][1]) * scale < 10
     if (e.detail >= 2 || near0) { const m = t === 'area' ? measureText(areaOf(pts), true) : undefined; if (pts.length < 2) return setDraft(null)
-      if (t === 'curve') return add({ type: 'Ink', ink: [curveThrough(pts, near0).map(v => [...v, st.width])], color: st.shape, opacity: st.opacity, dash: st.dash ? [6, 4] : undefined })
-      if (t === 'perimeter') { const L = [...pts, ...(near0 ? [pts[0]] : [])], m = measureText(L.reduce((s, v, n) => n ? s + Math.hypot(v[0] - L[n - 1][0], v[1] - L[n - 1][1]) : 0, 0)); toast(`Length: ${m}`); return add({ type: 'PolyLine', points: L, ...shape(), width: 1, contents: m, measure: m }) }
-      add({ type: closed ? 'Polygon' : 'PolyLine', points: pts, ...shape(), ...(closed ? { fill: t === 'area' ? null : st.fill } : {}), contents: m, measure: m }); if (m) toast(`Area: ${m}`); return }
+      if (t === 'curve') return add({ type: 'Ink', ink: [curveThrough(pts, near0).map(v => [...v, st.width])], color: st.shape, opacity: st.opacity, dash: dashFor(st.dash, st.width) })
+      if (t === 'perimeter') { const L = [...pts, ...(near0 ? [pts[0]] : [])], m = measureText(L.reduce((s, v, n) => n ? s + Math.hypot(v[0] - L[n - 1][0], v[1] - L[n - 1][1]) : 0, 0)); toast(`Length: ${m}`); return add({ type: 'PolyLine', points: L, ...shape(), dash: [], width: 1, contents: m, measure: m }) }
+      add({ type: closed ? 'Polygon' : 'PolyLine', points: pts, ...shape(), ...(closed ? { fill: t === 'area' ? null : st.fill } : {}), ...(t === 'area' ? { dash: [] } : {}), contents: m, measure: m }); if (m) toast(`Area: ${m}`); return }
     setDraft({ kind: 'poly', pts: [...pts, p], at: p, closed })
   }
   const place = guard(async p => {
@@ -200,16 +210,16 @@ export function Page({ d, i, box, scale, near, vp }) {
   useEffect(() => { const k = e => { if (e.key === 'Escape') setDraft(null); if (e.key === 'Enter' && draft?.kind === 'poly') polyClick({ detail: 2 }, draft.at) }; if (draft?.kind === 'poly') { addEventListener('keydown', k); return () => removeEventListener('keydown', k) } }, [draft])
 
   const sel = d.sel.value, hits = d.search.value.hits, S = v => v * scale, R = (r, c, k, extra) => <rect key={k} class={c} x={S(r[0])} y={S(r[1])} width={S(r[2] - r[0])} height={S(r[3] - r[1])} {...extra} />
-  const look = (t === 'ink' || t === 'marker') && penLook(st, t === 'marker'), writes = look ? cursorCss(st.cursor, look.color, look.width * scale) : undefined
+  const look = (t === 'ink' || t === 'marker') && penLook(st, t === 'marker'), writes = look ? cursorCss(st.cursor, look.color, look.width * scale) : t === 'laser' ? laserCursor(st.laser.color) : undefined
   let selRects = []; if (sel && text) { const [a, b] = ordered(sel); if (i >= a.page && i <= b.page) selRects = rects(text, i === a.page ? a.ix : 0, i === b.page ? b.ix : text.chars.length) }
   const pa = picked?.kind === 'annot' && data.annots.find(a => a.id === picked.id), shapeBox = pa && (pa.box ?? pa.rect), fieldsOn = t === 'select' || t === 'form' || FIELD[t], sp = speaking.value?.page === i && speaking.value.rect
-  return <div ref={root} class={cx('page', fresh && 'fresh', (picked || (sel?.done && ordered(sel)[1].page === i) || d.editing.value?.page === i) && 'lift')} data-page={i} style={{ transform: `translate(${box.x}px,${box.y}px)`, width: box.w, height: box.h, cursor: writes }} data-cursor={writes ? st.cursor : undefined} onPointerDown={down} onContextMenu={menuAt} onPointerMove={move} onPointerLeave={() => { if (/place|erase/.test(draft?.kind) && !hold.current) setDraft(null) }}
+  return <div ref={root} class={cx('page', fresh && 'fresh', (picked || (sel?.done && ordered(sel)[1].page === i) || d.editing.value?.page === i) && 'lift')} data-page={i} style={{ transform: `translate(${box.x}px,${box.y}px)`, width: box.w, height: box.h, cursor: writes }} data-cursor={look ? st.cursor : undefined} onPointerDown={down} onContextMenu={menuAt} onPointerMove={move} onPointerLeave={() => { if (/place|erase/.test(draft?.kind) && !hold.current) setDraft(null) }}
     onDblClick={e => { if (t === 'select' && pa) d.picked.value = { ...picked, open: true } }}>
     <canvas ref={cv} class="raster" /><canvas ref={hd} class="raster hd" />
     <svg class="over" width={box.w} height={box.h}>
       {hits.map((h, k) => h.page === i ? h.rects.map((r, n) => R(r, cx('hit', k === d.search.value.at && 'at'), k + '-' + n)) : null)}
       {selRects.map((r, k) => R(r, 'sel', 's' + k))}{sp && R(sp, 'spoken', 'sp')}
-      {st.gridSnap && GRID.test(t) && <><defs><pattern id={'g' + i} width={S(st.grid)} height={S(st.grid)} patternUnits="userSpaceOnUse"><path class="grid-line" d={`M${S(st.grid)} 0H0V${S(st.grid)}`} /></pattern></defs><rect width={box.w} height={box.h} fill={`url(#g${i})`} /></>}
+      {st.gridSnap && isShape(t) && <><defs><pattern id={'g' + i} width={S(st.grid)} height={S(st.grid)} patternUnits="userSpaceOnUse"><path class="grid-line" d={`M${S(st.grid)} 0H0V${S(st.grid)}`} /></pattern></defs><rect width={box.w} height={box.h} fill={`url(#g${i})`} /></>}
       {draft && <Draft d={draft} S={S} R={R} st={st} t={t} g={placing.value} />}
       {ghost && draft?.rect && (() => { const f = ghost.from, k = draft.rect, sx = (k[2] - k[0]) / (f[2] - f[0] || 1), sy = (k[3] - k[1]) / (f[3] - f[1] || 1), g = ghost.rect; return <image href={ghost.url} preserveAspectRatio="none" x={S(k[0] + (g[0] - f[0]) * sx)} y={S(k[1] + (g[1] - f[1]) * sy)} width={S((g[2] - g[0]) * sx)} height={S((g[3] - g[1]) * sy)} /> })()}
     </svg>
@@ -229,13 +239,17 @@ export function Page({ d, i, box, scale, near, vp }) {
 }
 export const pos = (r, S) => ({ left: S(r[0]), top: S(r[1]), width: S(r[2] - r[0]), height: S(r[3] - r[1]) })
 
-function Draft({ d, S, R, st, t, g }) {
-  const w = S(st.width), ln = { stroke: st.shape, 'stroke-width': w, fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', opacity: st.opacity, 'stroke-dasharray': st.dash ? `${S(6)} ${S(4)}` : undefined }, path = p => p.map((q, k) => `${k ? 'L' : 'M'}${S(q[0])} ${S(q[1])}`).join('')
+// The size of a shape while you draw it, at the scale used for measuring.
+function Draft(q) { const { d, S, t } = q, b = d.rect, long = /^(line|arrow)$/.test(d.kind); return <><DraftShape {...q} />{b && isShape(t) && d.kind === t && <text class="size" x={S((b[0] + b[2]) / 2)} y={S(b[3]) + 20}>{long ? measureText(Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1])) : `${measureText(b[2] - b[0]).replace(/ \S+$/, '')} × ${measureText(b[3] - b[1])}`}</text>}</> }
+function DraftShape({ d, S, R, st, t, g }) {
+  if (/^(distance|area|perimeter)$/.test(t) && lineOf(dashFor(st.dash, 1)) !== 'solid') st = { ...st, dash: 'solid' }
+  const w = S(st.width), ln = { stroke: st.shape, 'stroke-width': w, fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', opacity: st.opacity, 'stroke-dasharray': dashFor(st.dash, st.width)?.map(S).join(' ') }, path = p => p.map((q, k) => `${k ? 'L' : 'M'}${S(q[0])} ${S(q[1])}`).join('')
   if (d.kind === 'erase') return <circle class="eraser-tip" cx={S(d.at[0])} cy={S(d.at[1])} r={st.eraserSize / 2} />
   if (d.kind === 'lasso') return <path class={cx('lasso', d.box && 'box')} d={path(d.pts) + 'Z'} />
   if (d.kind === 'nodes') return <path class="lasso box" d={path(d.pts)} />
   if (d.kind === 'space') return <g class="gap-line"><path d={`M0 ${S(d.from)}H4000M0 ${S(d.at)}H4000`} /></g>
   if (d.kind === 'triangle' || d.kind === 'diamond') return <path d={path(boxed(d.kind, d.a, d.b)) + 'Z'} {...ln} fill={st.fill || 'none'} />
+  if (d.kind.startsWith('s:')) { const q = build(d.kind, d.a, d.b, st.width); return <path d={q.poly ? path(q.poly) + 'Z' : q.lines.map(path).join('')} {...ln} fill={(q.poly && st.fill) || 'none'} /> }
   if (d.kind === 'axes') return <path d={axes(d.rect, st.width).map(path).join('')} {...ln} stroke-dasharray={undefined} />
   if (d.kind === 'callout') return <g><path d={path([d.a, d.b])} class="lasso box" /><rect class="draft" x={S(d.b[0]) - (d.b[0] < d.a[0] ? S(150) : 0)} y={S(d.b[1] - 15)} width={S(150)} height={S(30)} /></g>
   if (d.kind === 'poly') return <g><path d={path(t === 'curve' ? curveThrough([...d.pts, d.at]) : [...d.pts, d.at])} {...ln} /><circle class="node" cx={S(d.pts[0][0])} cy={S(d.pts[0][1])} r="4" /></g>
@@ -295,8 +309,8 @@ function AnnotBar({ d, a, S, box, open, all }) {
     {more && !(a.type === 'Stamp') && <div class="col">
       {free && <><label class="fld"><span>Size</span><Slider label="Text size" min={6} max={72} value={a.font.size} onDone={v => up({ font: { size: v } })} unit=" pt" /></label><label class="fld"><span>Fill</span><Swatches none value={a.color} onChange={c => up({ background: c })} list={['#ffffff', '#fff3bf', '#d3f9d8', '#d0ebff']} /></label><label class="fld"><span>Font</span><select value={a.font.name} onChange={e => up({ font: { name: e.currentTarget.value } })}><option value="Helv">Sans</option><option value="TiRo">Serif</option><option value="Cour">Mono</option></select></label></>}
       {free && <label class="fld"><span>Border</span><Slider label="Border width" min={0} max={6} step={0.5} value={a.width} onDone={v => up({ width: v })} unit=" pt" /></label>}{a.line && !a.measure && <label class="fld"><span>Ends</span><select value={`${a.ends.start}|${a.ends.end}`} onChange={e => { const [start, end] = e.currentTarget.value.split('|'); up({ ends: { start, end }, ...(/Closed|Circle|Diamond/.test(e.currentTarget.value) ? { fill: a.color } : {}) }) }}>{[['None|None', 'Plain'], ['None|OpenArrow', 'Arrow'], ['None|ClosedArrow', 'Filled arrow'], ['OpenArrow|OpenArrow', 'Two arrows'], ['ClosedArrow|ClosedArrow', 'Two filled arrows'], ['None|Circle', 'Dot'], ['Butt|Butt', 'Bars'], ['None|Diamond', 'Diamond']].concat([`${a.ends.start}|${a.ends.end}`].filter(v => !/^(None\|(None|OpenArrow|ClosedArrow|Circle|Diamond)|OpenArrow\|OpenArrow|ClosedArrow\|ClosedArrow|Butt\|Butt)$/.test(v)).map(v => [v, 'Other'])).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>}{a.line && a.measure && <Btn icon="distance" class="wide" label="Set the scale from this line" onClick={guard(async () => { const v = await ask({ kind: 'text', title: 'How long is this line really?', value: a.measure, ok: 'Set scale' }), m = v?.match(/^([\d.]+)\s*(\S+)$/); if (!m || !(+m[1] > 0)) return; const L = Math.hypot(a.line[1][0] - a.line[0][0], a.line[1][1] - a.line[0][1]); setStyle({ scale: { per: L / +m[1], unit: m[2] } }); await up({ contents: `${m[1]} ${m[2]}`, measure: `${m[1]} ${m[2]}` }); toast('Scale set. New measurements will use it.') })} />}
-      {a.width !== undefined && !free && <label class="fld"><span>Width</span><Slider label="Line width" min={0.5} max={24} step={0.5} value={a.width} onDone={v => up({ width: v })} unit=" pt" /></label>}
-      {a.width !== undefined && !free && (!a.ink || new Set(a.ink.flatMap(q => [q[2], q.at(-1)]).map(v => v.toFixed(1))).size < 2) && !a.cloudy && <label class="check"><input type="checkbox" checked={a.dash?.length > 0} onChange={e => up({ dash: e.currentTarget.checked ? [Math.max(4, a.width * 3), Math.max(3, a.width * 2)] : [] })} /> Dashed</label>}{a.fill !== undefined && !a.line && a.type !== 'PolyLine' && <label class="fld"><span>Fill</span><Swatches none value={a.fill} onChange={c => up({ fill: c })} list={['#ffffff', '#ffd83d', '#d3f9d8', '#d0ebff']} /></label>}
+      {a.width !== undefined && !free && <label class="fld"><span>Width</span><Slider label="Line width" min={0.5} max={24} step={0.5} value={a.width} onDone={v => up({ width: v })} say={v => sayWidth(v, units())} /></label>}
+      {a.width !== undefined && !free && (!a.ink || new Set(a.ink.flatMap(q => [q[2], q.at(-1)]).map(v => v.toFixed(1))).size < 2) && !a.cloudy && <label class="fld"><span>Style</span><select aria-label="Line style" value={lineOf(a.dash)} onChange={e => up({ dash: dashFor(e.currentTarget.value, a.width) ?? [] })}>{LINES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>}{a.fill !== undefined && !a.line && a.type !== 'PolyLine' && <label class="fld"><span>Fill</span><Swatches none value={a.fill} onChange={c => up({ fill: c })} list={['#ffffff', '#ffd83d', '#d3f9d8', '#d0ebff']} /></label>}
       <label class="fld"><span>Opacity</span><Slider label="Opacity" min={10} max={100} value={a.opacity * 100} onDone={v => up({ opacity: v / 100 })} unit="%" /></label>
       <Btn icon="check" label="Use for new marks" onClick={() => { const k = { Highlight: 'highlight', Underline: 'underline', StrikeOut: 'strike', Squiggly: 'squiggly', FreeText: 'text' }[a.type] || 'shape'; if (a.pen === 'marker') setStyle({ marker: a.color, markerWidth: a.width, markerOpacity: a.opacity }); else if (a.ink) setStyle({ pens: style.value.pens.map((p, n) => n === style.value.pen ? { ...p, color: a.color, width: a.width } : p), opacity: a.opacity }); else setStyle({ [k]: free ? a.font.color : a.color, opacity: a.opacity, ...(a.width ? { width: a.width } : {}), ...(free ? { fontSize: a.font.size } : {}) }); toast('Saved as your default') }} />
     </div>}

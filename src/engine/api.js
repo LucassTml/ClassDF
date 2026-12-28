@@ -91,6 +91,8 @@ export const api = {
   addAnnots: note('Add annotations', (d, a) => a.items.map(x => A.addAnnot(d, x.page, x.annot)), a => [...new Set(a.items.map(x => x.page))]),
   // A stroke that became a shape: undoing once brings back the stroke as it was drawn.
   addSnapped({ doc, page, ink, shape }) { const d = D(doc); let id = d.op('Draw', [page], () => A.addAnnot(d, page, ink), { light: true, ink: true }); id = d.op('Straighten', [page], () => { A.deleteAnnot(d, page, id); return A.addAnnot(d, page, shape) }, { light: true, ink: true }); return d.state({ changed: [page], result: id, ink: true }) },
+  // Scribbling over marks rubs them out. Undoing once brings them back with the scribble, in case it was meant as a drawing.
+  scratch({ doc, page, ink }) { const d = D(doc), h = A.scratchHits(d, page, ink.ink[0]), id = d.op('Draw', [page], () => A.addAnnot(d, page, ink), { light: true, ink: true }); if (h) d.op('Scratch out', [page], () => { A.deleteAnnot(d, page, id); A.scratch(d, page, h) }, { light: true, ink: true }); return d.state({ changed: [page], result: h ? { gone: h.list.length } : { id }, ink: true }) },
   updateAnnot: note('Edit annotation', (d, a) => { for (const id of a.ids ?? [a.id]) A.updateAnnot(d, a.page, id, a.props) }),
   setStatus: note('Set status', (d, a) => A.setStatus(d, a.page, a.id, a.status, a.author)),
   moveAnnot: note('Move annotation', (d, a) => { for (const id of a.ids ?? [a.id]) A.moveAnnot(d, a.page, id, a.from, a.to) }),
@@ -152,12 +154,12 @@ export const api = {
 
   arrange: mut('Rearrange pages', null, (d, a) => P.rearrange(d.pdf, a.order), outlineOf),
   rotate: mut('Rotate pages', null, (d, a) => P.rotate(d.pdf, a.pages, a.by)),
-  insertBlank: mut('Insert page', null, (d, a) => { for (let k = 0; k < (a.count ?? 1); k++) P.blank(d.pdf, a.at, a.w, a.h) }, outlineOf),
+  insertBlank: mut('Insert page', null, (d, a) => { for (let k = 0; k < (a.count ?? 1); k++) P.blank(d.pdf, a.at, a.w, a.h); if (a.paper) { d.invalidate(); for (let k = 0; k < (a.count ?? 1); k++) setPaper(d, a.at + k, a.paper) } }, outlineOf),
   duplicate: mut('Duplicate pages', null, (d, a) => { const src = d.clone(); [...a.pages].sort((x, y) => y - x).forEach(i => P.graft(d.pdf, i === undefined ? src : C.openPDF(C.bytesOf(src.saveToBuffer(''))), [i], i + 1)) }, outlineOf),
   insertFile: mut('Insert pages', null, (d, a) => { const t = api.toPdf(a), src = C.openPDF(t, a.password); const ix = a.pages ?? Array.from({ length: src.countPages() }, (_, i) => i); P.graft(d.pdf, src, ix, a.at); return ix.length }, outlineOf),
   crop: mut('Crop pages', null, (d, a) => a.margins ? P.crop(d, a.pages, a.margins) : P.uncrop(d, a.pages)),
   autoCrop: ({ doc, page }) => { const r = C.render(D(doc), page, 1), { width: w, height: h, data } = r; let a = w, b = h, c = 0, e = 0; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const k = (y * w + x) * 4; if (data[k] < 245 || data[k + 1] < 245 || data[k + 2] < 245) { if (x < a) a = x; if (x > c) c = x; if (y < b) b = y; if (y > e) e = y } } return c > a ? [Math.max(0, a - 8), Math.max(0, b - 8), Math.max(0, w - c - 9), Math.max(0, h - e - 9)] : [0, 0, 0, 0] },
-  resize: mut('Resize pages', null, (d, a) => P.resize(d, a.pages, a.w, a.h, a.scale)),
+  resize: mut('Resize pages', null, (d, a) => P.resize(d, a.pages, a.w, a.h, a.scale, a.exact)),
   labels: mut('Page labels', null, (d, a) => d.pdf.setPageLabels(a.from, a.style, a.prefix, a.start)),
   setOutline: mut('Edit bookmarks', () => [], (d, a) => P.writeOutline(d.pdf, a.items), outlineOf),
   autoOutline: ({ doc }) => { const d = D(doc), body = L.bodySize(d), out = [], stack = []; for (let i = 0; i < d.count; i++) for (const x of L.structure(d, i, body, { images: false })) if (x.type === 'heading') { const it = { title: x.runs.map(r => r.text).join('').trim(), page: i, y: Math.max(0.01, x.y), uri: '', down: [], lv: x.level }; while (stack.length && stack.at(-1).lv >= it.lv) stack.pop(); (stack.at(-1)?.down ?? out).push(it); stack.push(it) } return out },

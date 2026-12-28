@@ -2,7 +2,7 @@
 import { useRef } from 'preact/hooks'
 import { signal } from '@preact/signals'
 import { engine, host } from './engine.js'
-import { tool, style, guard, toast, author, ask, menu, view, active } from './state.js'
+import { tool, style, guard, toast, author, ask, menu, view, active, units } from './state.js'
 import { pagesOf, selectedText } from './actions.js'
 import { Bar } from './page.jsx'
 import { keyOf } from './keys.js'
@@ -61,10 +61,10 @@ export function ruleFor(e, root, scale, width) {
 }
 export function Ruler({ d }) {
   const r = ruler.value, ref = useRef(); if (!r || !d) return null
-  const cm = 72 / 2.54 * d.scale(), n = Math.floor((LONG * 2 - 16) / cm * 2), turn = a => { a = ((a + 180) % 360 + 360) % 360 - 180; const k = Math.round(a / 15) * 15; return Math.abs(a - k) < 1.2 ? k : a }
+  const cm = (units() === 'in' ? 72 : 72 / 2.54) * d.scale(), n = Math.floor((LONG * 2 - 16) / cm * 2), turn = a => { a = ((a + 180) % 360 + 360) % 360 - 180; const k = Math.round(a / 15) * 15; return Math.abs(a - k) < 1.2 ? k : a }
   const down = e => { if (e.pointerType === 'pen' && e.button) return; e.stopPropagation(); e.preventDefault(); const el = ref.current, s = [e.clientX, e.clientY], at = ruler.value; el.setPointerCapture(e.pointerId); const spin = e.target.closest('.spin'), b = el.parentElement.getBoundingClientRect(); const mv = m => { ruler.value = spin ? { ...at, a: turn(Math.atan2(m.clientY - b.top - at.y, m.clientX - b.left - at.x) * 180 / Math.PI) } : { ...at, x: at.x + m.clientX - s[0], y: at.y + m.clientY - s[1] } }; el.addEventListener('pointermove', mv); el.addEventListener('pointerup', () => el.removeEventListener('pointermove', mv), { once: true }) }
   return <div class="ruler" ref={ref} role="group" aria-label="Ruler" style={{ left: r.x - LONG, top: r.y - HALF, width: LONG * 2, height: HALF * 2, transform: `rotate(${r.a}deg)` }} onPointerDown={down} onDblClick={() => { ruler.value = { ...r, a: 0 } }} onWheel={e => { e.stopPropagation(); ruler.value = { ...r, a: turn(r.a + Math.sign(e.deltaY) * (e.shiftKey ? 0.5 : 2.5)) } }}>
-    <svg width={LONG * 2} height={HALF * 2}>{Array.from({ length: Math.max(0, n) + 1 }, (_, k) => { const x = 8 + k * cm / 2; return x < LONG * 2 - 8 && <path key={k} d={`M${x} 0v${k % 2 ? 6 : 11}M${x} ${HALF * 2}v${k % 2 ? -6 : -11}`} /> })}</svg><b>{Math.round(Math.abs(r.a > 90 ? r.a - 180 : r.a < -90 ? r.a + 180 : r.a) * 10) / 10}°</b><button type="button" class="spin" aria-label="Turn the ruler"><Icon name="rotR" size={15} /></button><button type="button" class="off" aria-label="Put the ruler away" onPointerDown={e => e.stopPropagation()} onClick={() => { ruler.value = null }}><Icon name="x" size={15} /></button></div>
+    <svg width={LONG * 2} height={HALF * 2}>{Array.from({ length: Math.max(0, n) + 1 }, (_, k) => { const x = 8 + k * cm / 2; return x < LONG * 2 - 8 && <path key={k} d={`M${x} 0v${k % 2 ? 6 : 11}M${x} ${HALF * 2}v${k % 2 ? -6 : -11}`} /> })}{Array.from({ length: Math.max(0, n >> 1) }, (_, k) => { const x = 8 + (k + 1) * cm; return cm > 16 && x < LONG * 2 - 70 && Math.abs(x - LONG) > 26 && <text key={'t' + k} x={x} y="21">{k + 1}</text> })}</svg><b>{Math.round(Math.abs(r.a > 90 ? r.a - 180 : r.a < -90 ? r.a + 180 : r.a) * 10) / 10}°</b><button type="button" class="spin" aria-label="Turn the ruler"><Icon name="rotR" size={15} /></button><button type="button" class="off" aria-label="Put the ruler away" onPointerDown={e => e.stopPropagation()} onClick={() => { ruler.value = null }}><Icon name="x" size={15} /></button></div>
 }
 export const toggleRuler = () => { const v = document.querySelector('.viewer')?.getBoundingClientRect(); ruler.value = ruler.value || !v ? null : { x: v.width / 2, y: v.height * 0.4, a: 0 } }
 export { boundsOf, cx, active }

@@ -30,7 +30,7 @@ function Input({ f, v, d, set, act }) {
   const id = 'f-' + f.k, wrap = c => <div class="fieldset"><label for={id}>{label}</label>{c}{f.hint && <small>{f.hint}</small>}</div>
   if (f.type === 'seg') return wrap(<Seg label={label} value={x} options={opts} onChange={set} />)
   if (f.type === 'slider') return wrap(<Slider label={label} value={x} min={f.min} max={f.max} unit={f.unit} onChange={set} />)
-  if (f.type === 'color') return wrap(<Swatches value={x} onChange={set} />)
+  if (f.type === 'color') return wrap(<Swatches value={x} onChange={set} list={f.list} />)
   if (f.type === 'checks') return wrap(<div class="checks">{opts.map(o => <label class="chip" key={o.value}><input type="checkbox" checked={x.includes(o.value)} onChange={e => set(e.currentTarget.checked ? [...x, o.value] : x.filter(q => q !== o.value))} /><span>{o.label}</span></label>)}</div>)
   if (f.type === 'select') return wrap(<select id={id} value={x} onChange={e => { const o = opts.find(o => String(o.value ?? o) === e.currentTarget.value); set(o?.value ?? o) }}>{opts.map(o => <option key={o.value ?? o} value={o.value ?? o}>{o.label ?? o}</option>)}</select>)
   if (f.type === 'pages') { const custom = !['all', 'current', 'odd', 'even'].includes(x); return wrap(<><select id={id} value={custom ? 'custom' : x} onChange={e => set(e.currentTarget.value === 'custom' ? '' : e.currentTarget.value)}><option value="all">All pages</option><option value="current">Current page</option><option value="odd">Odd pages</option><option value="even">Even pages</option><option value="custom">Choose pages…</option></select>{custom && <input aria-label="Page range" placeholder="1-3, 8, 10-end" value={x} onInput={e => set(e.currentTarget.value || ' ')} />}</>) }
